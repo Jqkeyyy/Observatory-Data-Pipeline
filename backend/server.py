@@ -19,7 +19,7 @@ from routes.images import images_bp
 from routes.sessions import sessions_bp
 
 app = Flask(__name__)
-CORS(app, origins=["http://localhost:5173"])  # Vite dev server
+CORS(app, origins=["http://localhost:5173"], expose_headers=["X-Total-Count"])  # Vite dev server
 init_auth(app)  # Google sign-in + /api/auth/* and /api/users routes
 app.register_blueprint(images_bp)
 app.register_blueprint(sessions_bp)

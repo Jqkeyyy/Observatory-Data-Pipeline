@@ -1,6 +1,6 @@
 """The picture archive: browsing images, editing their details, tags, and observing nights.
 
-    Anyone:      GET   /api/images                  newest first; ?target= ?night= ?tag= ?limit=
+    Anyone:      GET   /api/images                  newest first, 50 at a time (see list_images)
                  GET   /api/images/<id>
                  GET   /api/images/<id>/thumbnail   960x540 preview for grid cards
                  GET   /api/images/<id>/original    full-size picture, pulled out of the night's zip
@@ -17,6 +17,7 @@ from pathlib import Path
 
 from flask import Blueprint, abort, jsonify, request, send_file, send_from_directory
 from sqlalchemy import func, select
+from sqlalchemy.orm import joinedload
 
 from auth import login_required
 from db.models import Image, ObservingSession, Target
@@ -25,6 +26,8 @@ from storage import THUMBNAILS_DIR, session_zip
 
 images_bp = Blueprint("images", __name__)
 
+PAGE_SIZE = 50
+MAX_PAGE_SIZE = 200
 EDITABLE_FIELDS = {"target", "exposure_s", "sharpness", "tags"}
 
 
@@ -45,26 +48,56 @@ def image_json(img):
     }
 
 
+def whole_number_arg(name, default, low, high):
+    """?name= as a whole number between low and high, or a 400 explaining what's wrong."""
+    raw = request.args.get(name)
+    if raw is None:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        abort(400, f"{name} must be a whole number")
+    if not low <= value <= high:
+        abort(400, f"{name} must be between {low} and {high}")
+    return value
+
+
 @images_bp.get("/api/images")
 @images_bp.get("/api/images/thumbnails")
 def list_images():
-    """All images, newest first, with thumbnail and original URLs.
-    Optional: ?target=Moon  ?night=2026-10-12  ?tag=clouds  ?limit=50"""
-    query = select(Image).join(Image.session).order_by(Image.captured_at.desc())
+    """Images newest first, one page at a time, so it works no matter how many pictures a night has.
+    Filters:  ?target=Moon  ?night=2026-10-12  ?tag=clouds
+    Paging:   ?limit=50 (up to 200)  ?offset=50 skips the first 50.
+              "Load more" asks for offset = how many images you already have.
+    The X-Total-Count header says how many images match the filters in all,
+    so there are more to load while you have fewer than that."""
+    filters = []
     if target := request.args.get("target"):
-        query = query.join(Image.target).where(Target.name.ilike(target))
+        filters.append(Image.target.has(Target.name.ilike(target)))
     if night := request.args.get("night"):
         try:
-            query = query.where(ObservingSession.night_of == date.fromisoformat(night))
+            filters.append(Image.session.has(ObservingSession.night_of == date.fromisoformat(night)))
         except ValueError:
             abort(400, "night must look like 2026-10-12")
     if tag := request.args.get("tag"):
-        query = query.where(Image.tags.contains([tag.strip().lower()]))
+        filters.append(Image.tags.contains([tag.strip().lower()]))
 
-    query = query.limit(min(request.args.get("limit", 100, type=int), 500))
+    limit = whole_number_arg("limit", PAGE_SIZE, 1, MAX_PAGE_SIZE)
+    offset = whole_number_arg("offset", 0, 0, 10**9)
 
+    page = (
+        select(Image)
+        .where(*filters)
+        .options(joinedload(Image.session), joinedload(Image.target))  # one query, not one per image
+        .order_by(Image.captured_at.desc(), Image.id.desc())  # id breaks ties, so pages never overlap
+        .limit(limit)
+        .offset(offset)
+    )
     with SessionLocal() as db:
-        return jsonify([image_json(img) for img in db.scalars(query)])
+        total = db.scalar(select(func.count(Image.id)).where(*filters))
+        response = jsonify([image_json(img) for img in db.scalars(page)])
+    response.headers["X-Total-Count"] = str(total)
+    return response
 
 
 @images_bp.get("/api/images/<int:image_id>")
