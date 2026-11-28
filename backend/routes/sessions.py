@@ -17,7 +17,6 @@ import tempfile
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from flask import Blueprint, abort, jsonify, request
 from PIL import Image as PILImage
@@ -28,21 +27,15 @@ from werkzeug.utils import secure_filename
 from auth import admin_required, login_required
 from db.models import Image, ObservingSession, SessionJob
 from db.session import SessionLocal
+from storage import DATA_DIR, THUMBNAILS_DIR, TZ, night_of, save_thumbnail, session_zip
 
 sessions_bp = Blueprint("sessions", __name__, url_prefix="/api/sessions/jobs")
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-SESSIONS_DIR = DATA_DIR / "sessions"
-THUMBNAILS_DIR = DATA_DIR / "thumbnails"
-SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
-THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
-
-TZ = ZoneInfo("America/Chicago")  # observatory time
 DEVICE_ID = "observatory_pi_1"  # only one Pi for now
 MIN_INTERVAL_S = 30  # Dr. Nine: no more than ~2 pictures a minute (the database enforces this too)
+STATUSES = ("pending", "running", "completed", "error")
 ACTIVE_STATUSES = ("pending", "running")
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
-THUMB_SIZE = (960, 540)
 FRAME_NAME = re.compile(r"frame_(\d{9,})_")  # the Pi names pictures frame_<unix time>_<n>.jpg
 
 
@@ -129,14 +122,16 @@ def create_session_job():
 
 @sessions_bp.get("")
 def get_session_jobs():
-    """Get session jobs with optional status filter: ?status=pending"""
-    status_filter = request.args.get("status")
+    """Every capture job, newest first. Optional: ?status=pending"""
+    status_filter = (request.args.get("status") or "").lower()
+    if status_filter and status_filter not in STATUSES:
+        return jsonify({"error": f"status must be one of: {', '.join(STATUSES)}"}), 400
 
     with SessionLocal() as db:
         query = select(SessionJob).order_by(SessionJob.created_at.desc())
 
         if status_filter:
-            query = query.where(SessionJob.status == status_filter.lower())
+            query = query.where(SessionJob.status == status_filter)
 
         jobs = db.scalars(query).all()
         return jsonify([job.to_dict() for job in jobs]), 200
@@ -227,29 +222,12 @@ def captured_time(info):
     return datetime(*info.date_time, tzinfo=TZ)
 
 
-def night_of(captured):
-    """After-midnight pictures count as the night before (same rule as load_sample_images.py)."""
-    return (captured.astimezone(TZ) - timedelta(hours=12)).date()
-
-
 def pixel_size(data):
     try:
         with PILImage.open(io.BytesIO(data)) as img:
             return img.size
     except (UnidentifiedImageError, OSError):
         return None, None
-
-
-def make_thumbnail(name, data):
-    """A 960x540 preview, for pictures the Pi didn't send one for. Returns its file name."""
-    thumb_name = f"thumb_{Path(name).stem}.jpg"
-    try:
-        with PILImage.open(io.BytesIO(data)) as img:
-            img.thumbnail(THUMB_SIZE)
-            img.convert("RGB").save(THUMBNAILS_DIR / thumb_name, "JPEG", quality=85)
-    except (UnidentifiedImageError, OSError):
-        return None
-    return thumb_name
 
 
 @sessions_bp.post("/upload")
@@ -310,10 +288,10 @@ def upload_observing_session():
                 observing_session.started_at = min(filter(None, [observing_session.started_at, first]))
                 observing_session.ended_at = max(filter(None, [observing_session.ended_at, last]))
 
-                zip_path = SESSIONS_DIR / f"session_{observing_session.id}.zip"
+                zip_path = session_zip(observing_session.id)
                 added = 0
-                with zipfile.ZipFile(zip_path, "a", zipfile.ZIP_DEFLATED) as session_zip:
-                    in_zip = set(session_zip.namelist())
+                with zipfile.ZipFile(zip_path, "a", zipfile.ZIP_DEFLATED) as night_zip:
+                    in_zip = set(night_zip.namelist())
                     for info in pictures:
                         name = secure_filename(Path(info.filename).name)
                         file_path = f"sessions/{zip_path.name}/{name}"
@@ -322,14 +300,14 @@ def upload_observing_session():
 
                         data = source.read(info)
                         if name not in in_zip:
-                            session_zip.writestr(name, data)
+                            night_zip.writestr(name, data)
                             in_zip.add(name)
 
                         width, height = pixel_size(data)
                         db.add(Image(
                             session_id=observing_session.id,
                             file_path=file_path,
-                            preview_path=thumbnails.get(name) or make_thumbnail(name, data),
+                            preview_path=thumbnails.get(name) or save_thumbnail(name, data),  # Pi didn't send one
                             captured_at=captured_time(info),
                             width=width,
                             height=height,

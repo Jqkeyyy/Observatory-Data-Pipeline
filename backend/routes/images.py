@@ -1,0 +1,171 @@
+"""The picture archive: browsing images, editing their details, tags, and observing nights.
+
+    Anyone:      GET   /api/images                  newest first; ?target= ?night= ?tag= ?limit=
+                 GET   /api/images/<id>
+                 GET   /api/images/<id>/thumbnail   960x540 preview for grid cards
+                 GET   /api/images/<id>/original    full-size picture, pulled out of the night's zip
+                 GET   /api/tags
+                 GET   /api/sessions                each observing night and how many images it has
+    Signed in:   PATCH /api/images/<id>
+"""
+
+import io
+import mimetypes
+import zipfile
+from datetime import date
+from pathlib import Path
+
+from flask import Blueprint, abort, jsonify, request, send_file, send_from_directory
+from sqlalchemy import func, select
+
+from auth import login_required
+from db.models import Image, ObservingSession, Target
+from db.session import SessionLocal
+from storage import THUMBNAILS_DIR, session_zip
+
+images_bp = Blueprint("images", __name__)
+
+EDITABLE_FIELDS = {"target", "exposure_s", "sharpness", "tags"}
+
+
+def image_json(img):
+    return {
+        "id": img.id,
+        # use "url" as <img src>; falls back to the full picture if there's no preview yet
+        "url": f"/api/images/{img.id}/thumbnail" if img.preview_path else f"/api/images/{img.id}/original",
+        "original_url": f"/api/images/{img.id}/original",
+        "target": img.target.name if img.target else None,
+        "night_of": img.session.night_of.isoformat(),
+        "captured_at": img.captured_at.isoformat(),
+        "width": img.width,
+        "height": img.height,
+        "exposure_s": img.exposure_s,
+        "sharpness": img.sharpness,
+        "tags": img.tags,
+    }
+
+
+@images_bp.get("/api/images")
+@images_bp.get("/api/images/thumbnails")
+def list_images():
+    """All images, newest first, with thumbnail and original URLs.
+    Optional: ?target=Moon  ?night=2026-10-12  ?tag=clouds  ?limit=50"""
+    query = select(Image).join(Image.session).order_by(Image.captured_at.desc())
+    if target := request.args.get("target"):
+        query = query.join(Image.target).where(Target.name.ilike(target))
+    if night := request.args.get("night"):
+        try:
+            query = query.where(ObservingSession.night_of == date.fromisoformat(night))
+        except ValueError:
+            abort(400, "night must look like 2026-10-12")
+    if tag := request.args.get("tag"):
+        query = query.where(Image.tags.contains([tag.strip().lower()]))
+
+    query = query.limit(min(request.args.get("limit", 100, type=int), 500))
+
+    with SessionLocal() as db:
+        return jsonify([image_json(img) for img in db.scalars(query)])
+
+
+@images_bp.get("/api/images/<int:image_id>")
+def get_image(image_id):
+    with SessionLocal() as db:
+        img = db.get(Image, image_id) or abort(404)
+        return jsonify(image_json(img))
+
+
+@images_bp.get("/api/images/<int:image_id>/thumbnail")
+def get_image_thumbnail(image_id):
+    with SessionLocal() as db:
+        img = db.get(Image, image_id) or abort(404)
+        if not img.preview_path:
+            abort(404)
+        return send_from_directory(THUMBNAILS_DIR, Path(img.preview_path).name)
+
+
+@images_bp.get("/api/images/<int:image_id>/original")
+@images_bp.get("/api/images/<int:image_id>/file")  # older name, still used by the tests
+def get_image_original(image_id):
+    """The full-size picture, pulled out of its night's zip only when someone opens it."""
+    with SessionLocal() as db:
+        img = db.get(Image, image_id) or abort(404)
+        zip_path = session_zip(img.session_id)
+        name = Path(img.file_path).name
+
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            data = zf.read(name)
+    except (FileNotFoundError, KeyError):  # no zip for that night, or the picture isn't in it
+        abort(404)
+
+    return send_file(
+        io.BytesIO(data),
+        mimetype=mimetypes.guess_type(name)[0] or "application/octet-stream",
+        download_name=name,
+    )
+
+
+@images_bp.route("/api/images/<int:image_id>", methods=["PATCH", "PUT"])
+@login_required
+def update_image(image_id):
+    """Change an image's details. Send only what you want to change, e.g. {"target": "Moon"}
+    target: an existing target name, or null to clear it.  exposure_s / sharpness: a number or null.
+    tags: the full list the image should have.
+    """
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or not data:
+        abort(400, "send a JSON object with the fields to change")
+    if unknown := sorted(data.keys() - EDITABLE_FIELDS):
+        return jsonify({"error": f"can't edit: {', '.join(unknown)}", "editable": sorted(EDITABLE_FIELDS)}), 400
+    for field in ("exposure_s", "sharpness"):
+        value = data.get(field)
+        if field in data and value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
+            abort(400, f"{field} must be a number or null")
+    if "tags" in data:
+        tags = data["tags"]
+        if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+            abort(400, 'tags must be a list like ["clouds", "blurry"]')
+        tags = sorted({t.strip().lower() for t in tags if t.strip()})
+
+    with SessionLocal() as db:
+        img = db.get(Image, image_id) or abort(404)
+        if "target" in data:
+            name = data["target"]
+            if name is None:
+                img.target = None
+            elif not isinstance(name, str):
+                abort(400, 'target must be a name like "Moon" or null')
+            else:
+                target = db.scalar(select(Target).where(func.lower(Target.name) == name.strip().lower()))
+                if target is None:
+                    abort(400, f"no target named {name!r}")
+                img.target = target
+        for field in ("exposure_s", "sharpness"):
+            if field in data:
+                setattr(img, field, data[field])
+        if "tags" in data:
+            img.tags = tags
+        db.commit()
+        return jsonify(image_json(img))
+
+
+@images_bp.get("/api/tags")
+def list_tags():
+    """Every tag in use with how many images have it, most used first."""
+    tag = func.unnest(Image.tags).label("tag")
+    query = select(tag, func.count()).select_from(Image).group_by("tag").order_by(func.count().desc(), "tag")
+    with SessionLocal() as db:
+        return jsonify([{"tag": t, "count": c} for t, c in db.execute(query)])
+
+
+@images_bp.get("/api/sessions")
+def list_observing_nights():
+    """Each observing night with how many images it has, newest first."""
+    query = (
+        select(ObservingSession.night_of, func.count(Image.id))
+        .outerjoin(ObservingSession.images)
+        .group_by(ObservingSession.id)
+        .order_by(ObservingSession.night_of.desc())
+    )
+    with SessionLocal() as db:
+        return jsonify([{"night_of": n.isoformat(), "image_count": c} for n, c in db.execute(query)])
