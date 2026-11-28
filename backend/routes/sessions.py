@@ -1,12 +1,11 @@
 """
-Routes to create, list, and delete session jobs (what the Pi should capture),
-plus the routes the Observatory Pi calls: polling for work, reporting status,
-and uploading the finished pictures.
+Capture jobs (what the Pi should capture) and the routes the Observatory Pi calls:
+polling for work, reporting status, and uploading the finished pictures.
 
-    Website:     POST   /api/sessions/jobs              (signed in)
-                 GET    /api/sessions/jobs?status=pending
-                 DELETE /api/sessions/jobs/<id>         (admins)
-    Pi:          GET    /api/sessions/jobs/next-pending
+    Signed in:   GET    /api/sessions/jobs?status=pending
+                 POST   /api/sessions/jobs              (only admins can change interval_seconds)
+    Admins:      DELETE /api/sessions/jobs/<id>
+    Pi only:     GET    /api/sessions/jobs/next-pending   (needs the PI_API_KEY, see auth.pi_required)
                  POST   /api/sessions/jobs/<id>/ack
                  POST   /api/sessions/jobs/upload
 """
@@ -24,7 +23,7 @@ from PIL import UnidentifiedImageError
 from sqlalchemy import func, or_, select, text
 from werkzeug.utils import secure_filename
 
-from auth import admin_required, login_required
+from auth import admin_required, is_admin, login_required, pi_required
 from db.models import Image, ObservingSession, SessionJob
 from db.session import SessionLocal
 from storage import DATA_DIR, THUMBNAILS_DIR, TZ, night_of, save_thumbnail, session_zip
@@ -33,6 +32,7 @@ sessions_bp = Blueprint("sessions", __name__, url_prefix="/api/sessions/jobs")
 
 DEVICE_ID = "observatory_pi_1"  # only one Pi for now
 MIN_INTERVAL_S = 30  # Dr. Nine: no more than ~2 pictures a minute (the database enforces this too)
+DEFAULT_INTERVAL_S = 60  # what everyone gets unless an admin picks another interval
 STATUSES = ("pending", "running", "completed", "error")
 ACTIVE_STATUSES = ("pending", "running")
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
@@ -60,17 +60,22 @@ def job_window(job):
 @sessions_bp.post("")
 @login_required
 def create_session_job():
-    """Create a new pending job from the admin form, refusing ones that overlap another job."""
+    """Book a capture job, refusing ones that overlap another job.
+    {"duration_seconds": 3600, "scheduled_for": "2026-11-24T21:00:00-06:00" (or leave it out to start now),
+     "interval_seconds": 60 (admins only; everyone else gets DEFAULT_INTERVAL_S)}"""
     data = request.get_json(silent=True) or request.form
 
     try:
         duration = int(data.get("duration_seconds", 0))
-        interval = int(data.get("interval_seconds", 0))
+        interval = data.get("interval_seconds")
+        interval = DEFAULT_INTERVAL_S if interval in (None, "") else int(interval)
     except (ValueError, TypeError):
         return jsonify({"error": "duration_seconds and interval_seconds must be integers"}), 400
 
     if duration <= 0:
         return jsonify({"error": "Duration must be greater than 0."}), 400
+    if interval != DEFAULT_INTERVAL_S and not is_admin():
+        return jsonify({"error": f"Only admins can change the capture interval (it's {DEFAULT_INTERVAL_S} seconds)."}), 403
     if interval < MIN_INTERVAL_S:
         return jsonify({"error": f"Interval must be at least {MIN_INTERVAL_S} seconds (2 pictures a minute at most)."}), 400
 
@@ -121,6 +126,7 @@ def create_session_job():
 
 
 @sessions_bp.get("")
+@login_required
 def get_session_jobs():
     """Every capture job, newest first. Optional: ?status=pending"""
     status_filter = (request.args.get("status") or "").lower()
@@ -138,6 +144,7 @@ def get_session_jobs():
 
 
 @sessions_bp.get("/next-pending")
+@pi_required
 def get_next_pending_job():
     """Polled by the Raspberry Pi. Returns a ready job, or the time of the next upcoming job."""
     now_utc = datetime.now(timezone.utc)
@@ -183,6 +190,7 @@ def get_next_pending_job():
 
 
 @sessions_bp.post("/<int:job_id>/ack")
+@pi_required
 def acknowledge_job(job_id):
     """The Pi calls this to update status: 'running', 'completed', or 'error'."""
     data = request.get_json(silent=True) or {}
@@ -231,6 +239,7 @@ def pixel_size(data):
 
 
 @sessions_bp.post("/upload")
+@pi_required
 def upload_observing_session():
     """
     Receives one finished job from the Observatory Pi:

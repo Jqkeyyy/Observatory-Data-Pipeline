@@ -6,7 +6,7 @@
                  GET   /api/images/<id>/original    full-size picture, pulled out of the night's zip
                  GET   /api/tags
                  GET   /api/sessions                each observing night and how many images it has
-    Signed in:   PATCH /api/images/<id>
+    Signed in:   PATCH /api/images/<id>             students can add tags; admins can change anything
 """
 
 import io
@@ -19,7 +19,7 @@ from flask import Blueprint, abort, jsonify, request, send_file, send_from_direc
 from sqlalchemy import func, select
 from sqlalchemy.orm import joinedload
 
-from auth import login_required
+from auth import is_admin, login_required
 from db.models import Image, ObservingSession, Target
 from db.session import SessionLocal
 from storage import THUMBNAILS_DIR, session_zip
@@ -29,6 +29,7 @@ images_bp = Blueprint("images", __name__)
 PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
 EDITABLE_FIELDS = {"target", "exposure_s", "sharpness", "tags"}
+ADMIN_ONLY_FIELDS = {"target", "exposure_s", "sharpness"}
 
 
 def image_json(img):
@@ -141,15 +142,18 @@ def get_image_original(image_id):
 @images_bp.route("/api/images/<int:image_id>", methods=["PATCH", "PUT"])
 @login_required
 def update_image(image_id):
-    """Change an image's details. Send only what you want to change, e.g. {"target": "Moon"}
-    target: an existing target name, or null to clear it.  exposure_s / sharpness: a number or null.
-    tags: the full list the image should have.
+    """Change an image's details. Send only what you want to change, e.g. {"tags": ["moon", "clouds"]}
+    tags: the full list the image should have.  Anyone signed in can add tags; only admins can remove them.
+    target (an existing target name, or null), exposure_s / sharpness (a number or null): admins only.
     """
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or not data:
         abort(400, "send a JSON object with the fields to change")
     if unknown := sorted(data.keys() - EDITABLE_FIELDS):
         return jsonify({"error": f"can't edit: {', '.join(unknown)}", "editable": sorted(EDITABLE_FIELDS)}), 400
+    admin = is_admin()
+    if not admin and (admin_fields := sorted(data.keys() & ADMIN_ONLY_FIELDS)):
+        return jsonify({"error": f"only admins can change {', '.join(admin_fields)}"}), 403
     for field in ("exposure_s", "sharpness"):
         value = data.get(field)
         if field in data and value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
@@ -177,6 +181,8 @@ def update_image(image_id):
             if field in data:
                 setattr(img, field, data[field])
         if "tags" in data:
+            if not admin and (removed := sorted(set(img.tags) - set(tags))):
+                return jsonify({"error": f"only admins can remove tags ({', '.join(removed)})"}), 403
             img.tags = tags
         db.commit()
         return jsonify(image_json(img))

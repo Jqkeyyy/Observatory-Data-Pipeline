@@ -4,6 +4,7 @@ Asks the server for a job, takes the pictures, then uploads them as one zip plus
 
 import os
 import shutil
+import sys
 import time
 from contextlib import ExitStack
 from datetime import datetime, timezone
@@ -18,6 +19,11 @@ SERVER_URL = os.environ.get("OBSERVATORY_SERVER", "http://192.168.1.50:5000")
 JOBS_URL = f"{SERVER_URL}/api/sessions/jobs"
 DEVICE_ID = "observatory_pi_1"
 IDLE_POLL_SECONDS = 60
+
+# Same value as PI_API_KEY in the server's backend/.env. The server refuses the Pi's requests without it.
+PI_API_KEY = os.environ.get("PI_API_KEY")
+server = requests.Session()  # every request to the server goes through this, so they all carry the key
+server.headers["Authorization"] = f"Bearer {PI_API_KEY}"
 
 LOCAL_STAGING_DIR = Path(os.environ.get("OBSERVATORY_STAGING", "/home/pi/observatory_staging")) / "current_session"
 
@@ -51,7 +57,7 @@ def capture_photos(duration, interval):
 def acknowledge(job_id, status):
     """Tell the server the job is 'running', 'completed', or 'error'."""
     try:
-        requests.post(f"{JOBS_URL}/{job_id}/ack", json={"status": status}, timeout=10).raise_for_status()
+        server.post(f"{JOBS_URL}/{job_id}/ack", json={"status": status}, timeout=10).raise_for_status()
     except requests.RequestException as e:
         print(f"Couldn't mark job {job_id} as {status}: {e}")
 
@@ -65,7 +71,7 @@ def upload_session(job_id, zip_path, thumbnail_files):
 
         try:
             print(f"Uploading job {job_id} package to server...")
-            response = requests.post(f"{JOBS_URL}/upload", data={"job_id": job_id}, files=files, timeout=300)
+            response = server.post(f"{JOBS_URL}/upload", data={"job_id": job_id}, files=files, timeout=300)
         except requests.exceptions.RequestException as e:
             print(f"Network error during upload: {e}")
             return False
@@ -99,12 +105,14 @@ def execute_imaging_session(job):
 
 
 def main():
+    if not PI_API_KEY:
+        sys.exit("PI_API_KEY isn't set. Add it to the service's Environment= lines (see README.md).")
     print(f"Raspberry Pi worker started. Polling server at {SERVER_URL}...")
 
     while True:
         sleep_time = IDLE_POLL_SECONDS
         try:
-            response = requests.get(f"{JOBS_URL}/next-pending", timeout=10)
+            response = server.get(f"{JOBS_URL}/next-pending", timeout=10)
             response.raise_for_status()
             data = response.json()
 

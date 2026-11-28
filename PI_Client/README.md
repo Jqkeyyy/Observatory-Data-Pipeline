@@ -28,6 +28,7 @@ After=network.target
 [Service]
 ExecStart=/usr/bin/python3 /home/pi/observatory/client.py
 Environment=OBSERVATORY_SERVER=http://<server ip>:5000
+Environment=PI_API_KEY=<same PI_API_KEY as the server's backend/.env>
 Restart=always
 User=pi
 
