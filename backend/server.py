@@ -19,6 +19,9 @@ from routes.images import images_bp
 from routes.sessions import sessions_bp
 
 app = Flask(__name__)
+# The Pi uploads one preview file per picture, and Flask refuses more than 1,000 files in one request by default.
+# 12 hours at one picture every 30 seconds is 1,440 pictures, so leave plenty of room.
+app.config["MAX_FORM_PARTS"] = 10_000
 CORS(app, origins=["http://localhost:5173"], expose_headers=["X-Total-Count"])  # Vite dev server
 init_auth(app)  # Google sign-in + /api/auth/* and /api/users routes
 app.register_blueprint(images_bp)

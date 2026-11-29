@@ -51,3 +51,10 @@ I would run the once to verify the service is running then once again after a re
 ```
 sudo systemctl status observatory-client.service
 ```
+
+
+### If an upload fails
+
+After a job, the Pi tries the upload 3 times, 2 minutes apart. If it still can't (network down, server off),
+it keeps the pictures in `/home/pi/observatory_staging/failed_uploads/job_<id>/` and tries again about once an hour
+while it's idle. They're deleted from the Pi only after the server has them.

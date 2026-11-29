@@ -26,6 +26,13 @@ server = requests.Session()  # every request to the server goes through this, so
 server.headers["Authorization"] = f"Bearer {PI_API_KEY}"
 
 LOCAL_STAGING_DIR = Path(os.environ.get("OBSERVATORY_STAGING", "/home/pi/observatory_staging")) / "current_session"
+# Jobs whose upload failed wait here (one job_<id> folder each) until they're sent, so the next job can't delete them
+SAVED_DIR = LOCAL_STAGING_DIR.parent / "failed_uploads"
+
+UPLOAD_TRIES = 3  # if the network or server has trouble right after a job
+UPLOAD_RETRY_WAIT_SECONDS = 120
+UPLOAD_TIMEOUT_SECONDS = 900  # give up if the upload stalls this long, or the server takes this long to answer
+SAVED_RETRY_SECONDS = 3600  # while idle, try the saved jobs again once an hour
 
 
 def capture_photos(duration, interval):
@@ -62,25 +69,64 @@ def acknowledge(job_id, status):
         print(f"Couldn't mark job {job_id} as {status}: {e}")
 
 
-def upload_session(job_id, zip_path, thumbnail_files):
-    """Handles the actual network POST request to upload files to the server."""
-    with ExitStack() as stack:
-        files = [("archive", (zip_path.name, stack.enter_context(open(zip_path, "rb")), "application/zip"))]
-        for t_path in thumbnail_files:
-            files.append(("thumbnails", (t_path.name, stack.enter_context(open(t_path, "rb")), "image/jpeg")))
+def upload_session(job_id, zip_path, thumbnail_files, tries=UPLOAD_TRIES):
+    """Upload a finished job: the zip of pictures plus one thumbnail per picture.
+    Tries again on network trouble or a server error. Sending the same pictures twice is safe,
+    because the server skips pictures it already has."""
+    for attempt in range(1, tries + 1):
+        response = None
+        with ExitStack() as stack:
+            files = [("archive", (zip_path.name, stack.enter_context(open(zip_path, "rb")), "application/zip"))]
+            for t_path in thumbnail_files:
+                files.append(("thumbnails", (t_path.name, stack.enter_context(open(t_path, "rb")), "image/jpeg")))
 
-        try:
-            print(f"Uploading job {job_id} package to server...")
-            response = server.post(f"{JOBS_URL}/upload", data={"job_id": job_id}, files=files, timeout=300)
-        except requests.exceptions.RequestException as e:
-            print(f"Network error during upload: {e}")
-            return False
+            try:
+                print(f"Uploading job {job_id} ({len(thumbnail_files)} pictures), try {attempt} of {tries}...")
+                response = server.post(
+                    f"{JOBS_URL}/upload", data={"job_id": job_id}, files=files, timeout=UPLOAD_TIMEOUT_SECONDS
+                )
+            except requests.exceptions.RequestException as e:
+                print(f"Network error during upload: {e}")
 
-    if response.status_code == 201:
-        print("Session successfully uploaded and registered!")
-        return True
-    print(f"Server rejected upload: {response.status_code} - {response.text}")
+        if response is not None:
+            if response.status_code == 201:
+                print("Session successfully uploaded and registered!")
+                return True
+            print(f"Server rejected upload: {response.status_code} - {response.text}")
+            if response.status_code < 500:
+                return False  # something wrong with the upload itself; sending it again won't help
+        if attempt < tries:
+            time.sleep(UPLOAD_RETRY_WAIT_SECONDS)
     return False
+
+
+def save_for_later(job_id):
+    """Move a failed job's pictures into SAVED_DIR, where the next job won't delete them."""
+    (LOCAL_STAGING_DIR.parent / f"job_{job_id}.zip").unlink(missing_ok=True)  # rebuilt when it's sent again
+    if not any(LOCAL_STAGING_DIR.glob("*.jpg")):
+        return  # nothing was captured
+    folder = SAVED_DIR / f"job_{job_id}"
+    SAVED_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(folder, ignore_errors=True)
+    shutil.move(LOCAL_STAGING_DIR, folder)
+    print(f"Saved job {job_id}'s pictures in {folder}. They'll be uploaded again later.")
+
+
+def upload_saved_jobs():
+    """Try once more to send each job whose upload failed before (e.g. the network was down that morning)."""
+    for folder in sorted(SAVED_DIR.glob("job_*")):
+        try:
+            job_id = int(folder.name.removeprefix("job_"))
+            zip_path, thumbnail_files = package_session(job_id, folder)
+        except Exception as e:
+            print(f"Couldn't get {folder} ready to upload: {e}")
+            continue
+        try:
+            if upload_session(job_id, zip_path, thumbnail_files, tries=1):
+                acknowledge(job_id, "completed")
+                shutil.rmtree(folder, ignore_errors=True)
+        finally:
+            zip_path.unlink(missing_ok=True)
 
 
 def execute_imaging_session(job):
@@ -101,13 +147,15 @@ def execute_imaging_session(job):
     if uploaded:
         shutil.rmtree(LOCAL_STAGING_DIR, ignore_errors=True)
         zip_path.unlink(missing_ok=True)
-    # If it failed, the pictures stay in the staging folder until the next job starts
+    else:
+        save_for_later(job_id)
 
 
 def main():
     if not PI_API_KEY:
         sys.exit("PI_API_KEY isn't set. Add it to the service's Environment= lines (see README.md).")
     print(f"Raspberry Pi worker started. Polling server at {SERVER_URL}...")
+    last_saved_try = 0.0
 
     while True:
         sleep_time = IDLE_POLL_SECONDS
@@ -120,12 +168,18 @@ def main():
                 execute_imaging_session(data)
                 continue
 
+            seconds_until_job = None
             next_scheduled_str = data.get("next_scheduled_for")
             if next_scheduled_str:
                 next_dt = datetime.fromisoformat(next_scheduled_str.replace("Z", "+00:00"))
                 seconds_until_job = (next_dt - datetime.now(timezone.utc)).total_seconds()
                 sleep_time = max(1, min(seconds_until_job, IDLE_POLL_SECONDS))
                 print(f"Next job in {int(seconds_until_job)}s. Sleeping for {int(sleep_time)}s...")
+
+            # Idle: send any saved jobs, unless the next job starts within 15 minutes
+            if time.time() - last_saved_try >= SAVED_RETRY_SECONDS and (seconds_until_job is None or seconds_until_job > 900):
+                last_saved_try = time.time()
+                upload_saved_jobs()
 
         except (requests.RequestException, ValueError) as e:
             print(f"Polling error: {e}")
