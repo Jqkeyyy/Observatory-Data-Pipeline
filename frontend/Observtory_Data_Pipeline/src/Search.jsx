@@ -105,6 +105,16 @@ function TagAdder({ image, onUpdated }) {
   )
 }
 
+function mapImage(img) {
+  return {
+    id: img.id,
+    name: `${img.target} ${img.night_of}`,
+    url: img.url,
+    original_url: img.original_url,
+    tags: [].concat(img.tags ?? []),
+  }
+}
+
 function Search() {
   const dialog = useRef(null)
   const [user, setUser] = useState(null)
@@ -113,26 +123,28 @@ function Search() {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const [deleteError, setDeleteError] = useState('')
-  const [images, setImages] = useState([]) // just the images on this page
-  const [total, setTotal] = useState(0) // how many images match, from the server
+
+  const [pageImages, setPageImages] = useState([])
+  const [fillImages, setFillImages] = useState([])
+  const [serverCursor, setServerCursor] = useState(0)
+  const [exhaustedServer, setExhaustedServer] = useState(false)
+  const [brokenUrls, setBrokenUrls] = useState(() => new Set())
+
+  const [total, setTotal] = useState(0)
   const [tags, setTags] = useState([])
   const [page, setPage] = useState(0)
   const [tag, setTag] = useState('')
 
   const isAdmin = user?.role === 'admin'
-  const totalPages = Math.ceil(total / perPage)
 
-  let firstNumber = page - 2
-  if (firstNumber > totalPages - 5) {
-    firstNumber = totalPages - 5
-  }
-  if (firstNumber < 0) {
-    firstNumber = 0
-  }
-
-  const pageNumbers = []
-  for (let i = firstNumber; i < firstNumber + 5 && i < totalPages; i++) {
-    pageNumbers.push(i)
+  function markBroken(url) {
+    if (!url) return
+    setBrokenUrls((prev) => {
+      if (prev.has(url)) return prev
+      const next = new Set(prev)
+      next.add(url)
+      return next
+    })
   }
 
   // Current signed-in user (null when logged out)
@@ -154,11 +166,15 @@ function Search() {
       .catch((err) => console.error('Could not load tags:', err))
   }, [])
 
-  // Get just this page of images (newest first), filtered by tag on the server
   useEffect(() => {
     const controller = new AbortController()
-    const params = new URLSearchParams({ limit: perPage, offset: page * perPage })
+    const baseOffset = page * perPage
+    const params = new URLSearchParams({ limit: perPage, offset: baseOffset })
     if (tag) params.set('tag', tag)
+
+    setFillImages([])
+    setServerCursor(baseOffset)
+    setExhaustedServer(false)
 
     fetch(`/api/images?${params}`, { signal: controller.signal })
       .then((res) => {
@@ -166,20 +182,72 @@ function Search() {
         setTotal(Number(res.headers.get('X-Total-Count')))
         return res.json()
       })
-      .then((data) =>
-        setImages(data.map((img) => ({
-          id: img.id,
-          name: `${img.target} ${img.night_of}`,
-          url: img.url,
-          original_url: img.original_url,
-          tags: [].concat(img.tags ?? []),
-        })))
-      )
+      .then((data) => {
+        const items = Array.isArray(data) ? data.map(mapImage) : []
+        setPageImages(items)
+        setServerCursor(baseOffset + items.length)
+        if (items.length < perPage) {
+          setExhaustedServer(true)
+        }
+      })
       .catch((err) => err.name !== 'AbortError' && console.error('Could not load images:', err))
 
-    // If the page changes before this one arrives, drop this one
     return () => controller.abort()
   }, [page, tag])
+
+  const combined = [...pageImages, ...fillImages]
+  const visibleImages = combined
+    .filter((image) => !brokenUrls.has(image.url))
+    .slice(0, perPage)
+
+  const brokenLoadedCount = combined.filter((image) => brokenUrls.has(image.url)).length
+  const adjustedTotal = Math.max(0, total - brokenLoadedCount)
+  const totalPages = Math.ceil(adjustedTotal / perPage)
+
+  useEffect(() => {
+    if (pageImages.length === 0) return
+    if (visibleImages.length >= perPage) return
+    if (exhaustedServer || serverCursor >= total) return
+
+    const controller = new AbortController()
+    const params = new URLSearchParams({ limit: perPage, offset: serverCursor })
+    if (tag) params.set('tag', tag)
+
+    fetch(`/api/images?${params}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        const batch = Array.isArray(data) ? data.map(mapImage) : []
+        if (batch.length === 0) {
+          setExhaustedServer(true)
+          return
+        }
+        setServerCursor((prev) => prev + batch.length)
+        if (batch.length < perPage) {
+          setExhaustedServer(true)
+        }
+        setFillImages((prev) => {
+          const seen = new Set([...pageImages.map((i) => i.id), ...prev.map((i) => i.id)])
+          const unique = batch.filter((img) => !seen.has(img.id))
+          return unique.length ? [...prev, ...unique] : prev
+        })
+      })
+      .catch((err) => err.name !== 'AbortError' && console.error('Could not top up page:', err))
+
+    return () => controller.abort()
+  }, [pageImages.length, visibleImages.length, exhaustedServer, serverCursor, total, tag, pageImages])
+
+  let firstNumber = page - 2
+  if (firstNumber > totalPages - 5) {
+    firstNumber = totalPages - 5
+  }
+  if (firstNumber < 0) {
+    firstNumber = 0
+  }
+
+  const pageNumbers = []
+  for (let i = firstNumber; i < firstNumber + 5 && i < totalPages; i++) {
+    pageNumbers.push(i)
+  }
 
   function open(image) {
     setBig(image)
@@ -191,7 +259,10 @@ function Search() {
 
   function handleImageTagsUpdated(imageId, updatedTags) {
     setBig((prev) => (prev && prev.id === imageId ? { ...prev, tags: updatedTags } : prev))
-    setImages((prev) =>
+    setPageImages((prev) =>
+      prev.map((img) => (img.id === imageId ? { ...img, tags: updatedTags } : img))
+    )
+    setFillImages((prev) =>
       prev.map((img) => (img.id === imageId ? { ...img, tags: updatedTags } : img))
     )
     setTags((prev) => Array.from(new Set([...prev, ...updatedTags])).sort())
@@ -243,7 +314,8 @@ function Search() {
         throw new Error(data.error || data.detail || `Delete failed (${res.status})`)
       }
 
-      setImages((prev) => prev.filter((img) => img.id !== big.id))
+      setPageImages((prev) => prev.filter((img) => img.id !== big.id))
+      setFillImages((prev) => prev.filter((img) => img.id !== big.id))
       setTotal((prev) => Math.max(0, prev - 1))
       setConfirmDelete(false)
       setBig(null)
@@ -254,6 +326,9 @@ function Search() {
       setDeleting(false)
     }
   }
+
+  const originalBroken = !big?.original_url || brokenUrls.has(big.original_url)
+  const thumbBroken = !big?.url || brokenUrls.has(big.url)
 
   return (
     <>
@@ -284,10 +359,14 @@ function Search() {
       </div>
 
       <ul className="results">
-        {images.map((image) => (
+        {visibleImages.map((image) => (
           <li key={image.id ?? image.url}>
             <button type="button" onClick={() => open(image)}>
-              <img src={image.url} alt={image.name} />
+              <img
+                src={image.url}
+                alt={image.name}
+                onError={() => markBroken(image.url)}
+              />
             </button>
           </li>
         ))}
@@ -306,10 +385,25 @@ function Search() {
       <dialog ref={dialog} onClick={() => dialog.current.close()}>
         {big && (
           <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            <a className="download" href={big.original_url} download>
-              Download Original 4K
-            </a>
-            <img src={big.original_url} alt={big.name} />
+            {!originalBroken && (
+              <a className="download" href={big.original_url} download>
+                Download Original 4K
+              </a>
+            )}
+
+            {!originalBroken ? (
+              <img
+                src={big.original_url}
+                alt={big.name}
+                onError={() => markBroken(big.original_url)}
+              />
+            ) : !thumbBroken ? (
+              <img
+                src={big.url}
+                alt={big.name}
+                onError={() => markBroken(big.url)}
+              />
+            ) : null}
 
             <div className="current-tags">
               {big.tags?.length ? (
