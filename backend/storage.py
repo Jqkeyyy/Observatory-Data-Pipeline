@@ -14,6 +14,10 @@ from zoneinfo import ZoneInfo
 from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 
+# NASA originals can exceed Pillow's default pixel-count guard. These files are
+# trusted, downloaded locally, and validated before being stored in the archive.
+PILImage.MAX_IMAGE_PIXELS = None
+
 DATA_DIR = Path(__file__).resolve().parent / "data"
 SAMPLE_DIR = DATA_DIR / "images"
 SESSIONS_DIR = DATA_DIR / "sessions"
