@@ -19,7 +19,6 @@ function App() {
   return (
     <>
       {/*Navigation bar that will sit at the top of every page to navigate from page to page. */}
-      {/*Navigation bar that will sit at the top of every page to navigate from page to page. */}
       <nav className="navbar">
         <div className="nav-logo">
           <img src={logoImg} className="nav-logo-img" alt="UWW Observatory logo" />
