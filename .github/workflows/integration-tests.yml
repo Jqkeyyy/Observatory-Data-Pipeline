@@ -55,7 +55,7 @@ jobs:
         env:
           DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/observatory_test
         run: |
-          python -c "from server import SESSIONS_DIR; print('SESSIONS_DIR:', SESSIONS_DIR); print('Exists:', SESSIONS_DIR.exists()); print('Session folder:', (SESSIONS_DIR / 'sessions').exists())"
+          python -c "from storage import SESSIONS_DIR; print('SESSIONS_DIR:', SESSIONS_DIR); print('Exists:', SESSIONS_DIR.exists()); print('Session folder:', (SESSIONS_DIR / 'sessions').exists())"
 
       - name: Run integration tests
         working-directory: backend

@@ -1,12 +1,11 @@
 """
-Routes to create, list, and delete session jobs (what the Pi should capture),
-plus the routes the Observatory Pi calls: polling for work, reporting status,
-and uploading the finished pictures.
+Capture jobs (what the Pi should capture) and the routes the Observatory Pi calls:
+polling for work, reporting status, and uploading the finished pictures.
 
-    Website:     POST   /api/sessions/jobs              (signed in)
-                 GET    /api/sessions/jobs?status=pending
-                 DELETE /api/sessions/jobs/<id>         (admins)
-    Pi:          GET    /api/sessions/jobs/next-pending
+    Signed in:   GET    /api/sessions/jobs?status=pending
+                 POST   /api/sessions/jobs              (only admins can change interval_seconds)
+    Admins:      DELETE /api/sessions/jobs/<id>
+    Pi only:     GET    /api/sessions/jobs/next-pending   (needs the PI_API_KEY, see auth.pi_required)
                  POST   /api/sessions/jobs/<id>/ack
                  POST   /api/sessions/jobs/upload
 """
@@ -17,7 +16,6 @@ import tempfile
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from flask import Blueprint, abort, jsonify, request
 from PIL import Image as PILImage
@@ -25,24 +23,19 @@ from PIL import UnidentifiedImageError
 from sqlalchemy import func, or_, select, text
 from werkzeug.utils import secure_filename
 
-from auth import admin_required, login_required
+from auth import admin_required, is_admin, login_required, pi_required
 from db.models import Image, ObservingSession, SessionJob
 from db.session import SessionLocal
+from storage import DATA_DIR, THUMBNAILS_DIR, TZ, night_of, save_thumbnail, session_zip
 
 sessions_bp = Blueprint("sessions", __name__, url_prefix="/api/sessions/jobs")
 
-DATA_DIR = Path(__file__).resolve().parent.parent / "data"
-SESSIONS_DIR = DATA_DIR / "sessions"
-THUMBNAILS_DIR = DATA_DIR / "thumbnails"
-SESSIONS_DIR.mkdir(parents=True, exist_ok=True)
-THUMBNAILS_DIR.mkdir(parents=True, exist_ok=True)
-
-TZ = ZoneInfo("America/Chicago")  # observatory time
 DEVICE_ID = "observatory_pi_1"  # only one Pi for now
 MIN_INTERVAL_S = 30  # Dr. Nine: no more than ~2 pictures a minute (the database enforces this too)
+DEFAULT_INTERVAL_S = 60  # what everyone gets unless an admin picks another interval
+STATUSES = ("pending", "running", "completed", "error")
 ACTIVE_STATUSES = ("pending", "running")
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
-THUMB_SIZE = (960, 540)
 FRAME_NAME = re.compile(r"frame_(\d{9,})_")  # the Pi names pictures frame_<unix time>_<n>.jpg
 
 
@@ -67,17 +60,22 @@ def job_window(job):
 @sessions_bp.post("")
 @login_required
 def create_session_job():
-    """Create a new pending job from the admin form, refusing ones that overlap another job."""
+    """Book a capture job, refusing ones that overlap another job.
+    {"duration_seconds": 3600, "scheduled_for": "2026-11-24T21:00:00-06:00" (or leave it out to start now),
+     "interval_seconds": 60 (admins only; everyone else gets DEFAULT_INTERVAL_S)}"""
     data = request.get_json(silent=True) or request.form
 
     try:
         duration = int(data.get("duration_seconds", 0))
-        interval = int(data.get("interval_seconds", 0))
+        interval = data.get("interval_seconds")
+        interval = DEFAULT_INTERVAL_S if interval in (None, "") else int(interval)
     except (ValueError, TypeError):
         return jsonify({"error": "duration_seconds and interval_seconds must be integers"}), 400
 
     if duration <= 0:
         return jsonify({"error": "Duration must be greater than 0."}), 400
+    if interval != DEFAULT_INTERVAL_S and not is_admin():
+        return jsonify({"error": f"Only admins can change the capture interval (it's {DEFAULT_INTERVAL_S} seconds)."}), 403
     if interval < MIN_INTERVAL_S:
         return jsonify({"error": f"Interval must be at least {MIN_INTERVAL_S} seconds (2 pictures a minute at most)."}), 400
 
@@ -128,21 +126,25 @@ def create_session_job():
 
 
 @sessions_bp.get("")
+@login_required
 def get_session_jobs():
-    """Get session jobs with optional status filter: ?status=pending"""
-    status_filter = request.args.get("status")
+    """Every capture job, newest first. Optional: ?status=pending"""
+    status_filter = (request.args.get("status") or "").lower()
+    if status_filter and status_filter not in STATUSES:
+        return jsonify({"error": f"status must be one of: {', '.join(STATUSES)}"}), 400
 
     with SessionLocal() as db:
         query = select(SessionJob).order_by(SessionJob.created_at.desc())
 
         if status_filter:
-            query = query.where(SessionJob.status == status_filter.lower())
+            query = query.where(SessionJob.status == status_filter)
 
         jobs = db.scalars(query).all()
         return jsonify([job.to_dict() for job in jobs]), 200
 
 
 @sessions_bp.get("/next-pending")
+@pi_required
 def get_next_pending_job():
     """Polled by the Raspberry Pi. Returns a ready job, or the time of the next upcoming job."""
     now_utc = datetime.now(timezone.utc)
@@ -188,6 +190,7 @@ def get_next_pending_job():
 
 
 @sessions_bp.post("/<int:job_id>/ack")
+@pi_required
 def acknowledge_job(job_id):
     """The Pi calls this to update status: 'running', 'completed', or 'error'."""
     data = request.get_json(silent=True) or {}
@@ -227,11 +230,6 @@ def captured_time(info):
     return datetime(*info.date_time, tzinfo=TZ)
 
 
-def night_of(captured):
-    """After-midnight pictures count as the night before (same rule as load_sample_images.py)."""
-    return (captured.astimezone(TZ) - timedelta(hours=12)).date()
-
-
 def pixel_size(data):
     try:
         with PILImage.open(io.BytesIO(data)) as img:
@@ -240,19 +238,8 @@ def pixel_size(data):
         return None, None
 
 
-def make_thumbnail(name, data):
-    """A 960x540 preview, for pictures the Pi didn't send one for. Returns its file name."""
-    thumb_name = f"thumb_{Path(name).stem}.jpg"
-    try:
-        with PILImage.open(io.BytesIO(data)) as img:
-            img.thumbnail(THUMB_SIZE)
-            img.convert("RGB").save(THUMBNAILS_DIR / thumb_name, "JPEG", quality=85)
-    except (UnidentifiedImageError, OSError):
-        return None
-    return thumb_name
-
-
 @sessions_bp.post("/upload")
+@pi_required
 def upload_observing_session():
     """
     Receives one finished job from the Observatory Pi:
@@ -310,10 +297,10 @@ def upload_observing_session():
                 observing_session.started_at = min(filter(None, [observing_session.started_at, first]))
                 observing_session.ended_at = max(filter(None, [observing_session.ended_at, last]))
 
-                zip_path = SESSIONS_DIR / f"session_{observing_session.id}.zip"
+                zip_path = session_zip(observing_session.id)
                 added = 0
-                with zipfile.ZipFile(zip_path, "a", zipfile.ZIP_DEFLATED) as session_zip:
-                    in_zip = set(session_zip.namelist())
+                with zipfile.ZipFile(zip_path, "a", zipfile.ZIP_DEFLATED) as night_zip:
+                    in_zip = set(night_zip.namelist())
                     for info in pictures:
                         name = secure_filename(Path(info.filename).name)
                         file_path = f"sessions/{zip_path.name}/{name}"
@@ -322,14 +309,14 @@ def upload_observing_session():
 
                         data = source.read(info)
                         if name not in in_zip:
-                            session_zip.writestr(name, data)
+                            night_zip.writestr(name, data)
                             in_zip.add(name)
 
                         width, height = pixel_size(data)
                         db.add(Image(
                             session_id=observing_session.id,
                             file_path=file_path,
-                            preview_path=thumbnails.get(name) or make_thumbnail(name, data),
+                            preview_path=thumbnails.get(name) or save_thumbnail(name, data),  # Pi didn't send one
                             captured_at=captured_time(info),
                             width=width,
                             height=height,

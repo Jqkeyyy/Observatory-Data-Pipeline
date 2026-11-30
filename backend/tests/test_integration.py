@@ -8,7 +8,7 @@ import pytest
 
 from db.models import Image, ObservingSession
 from db.session import SessionLocal
-from routes.sessions import SESSIONS_DIR
+from storage import SESSIONS_DIR
 from server import app
 
 
