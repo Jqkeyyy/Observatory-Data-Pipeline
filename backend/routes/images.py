@@ -33,10 +33,12 @@ ADMIN_ONLY_FIELDS = {"target", "exposure_s", "sharpness"}
 
 
 def image_json(img):
+    preview_path = THUMBNAILS_DIR / Path(img.preview_path).name if img.preview_path else None
+    has_preview = preview_path is not None and preview_path.is_file()
     return {
         "id": img.id,
-        # use "url" as <img src>; falls back to the full picture if there's no preview yet
-        "url": f"/api/images/{img.id}/thumbnail" if img.preview_path else f"/api/images/{img.id}/original",
+        # use "url" as <img src>; falls back to the full picture if the preview is missing
+        "url": f"/api/images/{img.id}/thumbnail" if has_preview else f"/api/images/{img.id}/original",
         "original_url": f"/api/images/{img.id}/original",
         "target": img.target.name if img.target else None,
         "night_of": img.session.night_of.isoformat(),
@@ -114,7 +116,10 @@ def get_image_thumbnail(image_id):
         img = db.get(Image, image_id) or abort(404)
         if not img.preview_path:
             abort(404)
-        return send_from_directory(THUMBNAILS_DIR, Path(img.preview_path).name)
+        preview = THUMBNAILS_DIR / Path(img.preview_path).name
+        if not preview.is_file():
+            abort(404)
+        return send_from_directory(THUMBNAILS_DIR, preview.name)
 
 
 @images_bp.get("/api/images/<int:image_id>/original")
