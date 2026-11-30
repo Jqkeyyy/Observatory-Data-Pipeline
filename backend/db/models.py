@@ -46,7 +46,7 @@ class Image(Base):
     height: Mapped[int | None]
     file_size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     sharpness: Mapped[float | None] = mapped_column(index=True)
-    meta: Mapped[dict | None] = mapped_column("metadata") 
+    meta: Mapped[dict | None] = mapped_column("metadata")
     tags: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")
     ingested_at: Mapped[datetime] = mapped_column(server_default=func.now())
 
@@ -92,8 +92,9 @@ class SessionJob(Base):
 
 
 class User(Base):
-    """role "user" = student: can tag images and book capture sessions.
-    role "admin" = professor: can also change the capture interval, edit or end any session, and manage users."""
+    """role "user" = student: can add tags to images and book capture sessions.
+    role "admin" = professor: can also change the capture interval, cancel any session,
+    remove tags, edit an image's target/exposure/sharpness, and manage users."""
 
     __tablename__ = "users"  # "user" is a reserved word in Postgres
     __table_args__ = (
@@ -104,7 +105,7 @@ class User(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     email: Mapped[str] = mapped_column(unique=True)
     name: Mapped[str]
-    password_hash: Mapped[str | None]  # only for accounts made with scripts/create_user.py; Google sign-in has no password
+    password_hash: Mapped[str | None]  # unused since Google sign-in (no passwords); safe to drop in a later migration
     google_sub: Mapped[str | None] = mapped_column(unique=True)  # Google's permanent ID for this person; set on first Google sign-in
     picture_url: Mapped[str | None]
     role: Mapped[str] = mapped_column(default="user", server_default="user")

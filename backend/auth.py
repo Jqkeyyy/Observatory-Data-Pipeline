@@ -10,10 +10,13 @@ How login works (Flask never sees a password):
 
 Protect a route with @login_required (any signed-in user) or @admin_required.
 Inside the route, g.user is the signed-in User.
+Routes only the Observatory Pi calls use @pi_required instead (the Pi can't sign in with Google;
+it sends the shared PI_API_KEY from .env).
 
 Setup and the full list of .env settings are in AUTH.md.
 """
 
+import hmac
 import os
 import secrets
 from datetime import timedelta
@@ -68,6 +71,8 @@ def init_auth(app):
         )
     else:
         app.logger.warning("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET aren't set, so login is off (see AUTH.md)")
+    if not os.environ.get("PI_API_KEY"):
+        app.logger.warning("PI_API_KEY isn't set in backend/.env, so the Pi can't get jobs or upload")
 
     app.register_blueprint(bp)
 
@@ -103,6 +108,27 @@ def admin_required(view):
             return jsonify({"error": "sign in first"}), 401
         if user.role != "admin":
             return jsonify({"error": "admins only"}), 403
+        return view(*args, **kwargs)
+    return wrapper
+
+
+def is_admin():
+    user = current_user()
+    return user is not None and user.role == "admin"
+
+
+def pi_required(view):
+    """Only the Observatory Pi: it sends "Authorization: Bearer <PI_API_KEY>".
+    The server and the Pi need the same PI_API_KEY in their environment."""
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        expected = os.environ.get("PI_API_KEY")
+        if not expected:
+            return jsonify({"error": "PI_API_KEY isn't set in the server's backend/.env"}), 503
+        scheme, _, sent = request.headers.get("Authorization", "").partition(" ")
+        # compare_digest takes the same time whether the first or last character is wrong
+        if scheme.lower() != "bearer" or not hmac.compare_digest(sent.encode(), expected.encode()):
+            return jsonify({"error": "this route is only for the Observatory Pi"}), 401
         return view(*args, **kwargs)
     return wrapper
 

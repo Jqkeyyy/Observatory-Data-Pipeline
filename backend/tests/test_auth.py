@@ -1,0 +1,204 @@
+"""Who's allowed to call which route: anyone, signed-in students, admins, or only the Pi (PI_API_KEY)."""
+
+import io
+import zipfile
+from datetime import date, datetime, timedelta, timezone
+from uuid import uuid4
+
+import pytest
+from PIL import Image as PILImage
+
+from db.models import Image, ObservingSession, SessionJob, Target, User
+from db.session import SessionLocal
+from storage import THUMBNAILS_DIR, session_zip
+
+PI_KEY = "test-pi-key"
+PI = {"Authorization": f"Bearer {PI_KEY}"}
+
+
+@pytest.fixture(autouse=True)
+def pi_key(monkeypatch):
+    monkeypatch.setenv("PI_API_KEY", PI_KEY)
+
+
+def sign_in(client, user_id):
+    with client.session_transaction() as session:
+        session["user_id"] = user_id
+
+
+def far_future_night():
+    return date(2200, 1, 1) + timedelta(days=uuid4().int % 30000)
+
+
+@pytest.fixture
+def users():
+    """A student and an admin."""
+    with SessionLocal() as db:
+        student = User(email=f"student-{uuid4().hex}@test.edu", name="Student", role="user")
+        admin = User(email=f"admin-{uuid4().hex}@test.edu", name="Admin", role="admin")
+        db.add_all([student, admin])
+        db.commit()
+        ids = {"student": student.id, "admin": admin.id}
+    yield ids
+    with SessionLocal() as db:
+        for user_id in ids.values():
+            if user := db.get(User, user_id):
+                db.delete(user)
+        db.commit()
+
+
+@pytest.fixture
+def cleanup_jobs():
+    job_ids = []
+    yield job_ids
+    with SessionLocal() as db:
+        for job_id in job_ids:
+            if job := db.get(SessionJob, job_id):
+                db.delete(job)
+        db.commit()
+
+
+def job_payload(**extra):
+    when = datetime.combine(far_future_night(), datetime.min.time(), timezone.utc)
+    return {"duration_seconds": 60, "scheduled_for": when.isoformat(), **extra}
+
+
+# ---------- the Pi's routes ----------
+
+@pytest.mark.parametrize("method, path", [
+    ("get", "/api/sessions/jobs/next-pending"),
+    ("post", "/api/sessions/jobs/999999999/ack"),
+    ("post", "/api/sessions/jobs/upload"),
+])
+def test_pi_routes_need_the_key(client, method, path):
+    assert getattr(client, method)(path).status_code == 401
+    wrong = {"Authorization": "Bearer not-the-key"}
+    assert getattr(client, method)(path, headers=wrong).status_code == 401
+
+
+def test_pi_routes_off_without_a_key_on_the_server(client, monkeypatch):
+    monkeypatch.delenv("PI_API_KEY")
+    assert client.get("/api/sessions/jobs/next-pending", headers=PI).status_code == 503
+
+
+def test_signed_in_admin_still_isnt_the_pi(client, users):
+    sign_in(client, users["admin"])
+    assert client.get("/api/sessions/jobs/next-pending").status_code == 401
+
+
+def test_pi_with_key_can_poll_ack_and_upload(client, users, cleanup_jobs):
+    sign_in(client, users["admin"])
+    job = client.post("/api/sessions/jobs", json=job_payload()).get_json()
+    cleanup_jobs.append(job["id"])
+
+    assert client.get("/api/sessions/jobs/next-pending", headers=PI).status_code == 200
+    ack = client.post(f"/api/sessions/jobs/{job['id']}/ack", json={"status": "running"}, headers=PI)
+    assert ack.status_code == 200 and ack.get_json()["status"] == "running"
+
+    # A zip with one tiny picture, named the way the Pi names them
+    night = far_future_night()
+    taken = int(datetime(night.year, night.month, night.day, 4, tzinfo=timezone.utc).timestamp())
+    picture = io.BytesIO()
+    PILImage.new("RGB", (32, 18)).save(picture, "JPEG")
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(f"frame_{taken}_001.jpg", picture.getvalue())
+    archive.seek(0)
+
+    upload = client.post(
+        "/api/sessions/jobs/upload",
+        data={"job_id": str(job["id"]), "archive": (archive, "job.zip")},
+        headers=PI,
+        content_type="multipart/form-data",
+    )
+    assert upload.status_code == 201, upload.get_json()
+    body = upload.get_json()
+    assert body["images_added"] == 1
+
+    with SessionLocal() as db:
+        img = db.query(Image).filter_by(session_id=body["session_id"]).one()
+        thumb = THUMBNAILS_DIR / img.preview_path
+        assert thumb.exists()
+        db.delete(img)
+        db.delete(db.get(ObservingSession, body["session_id"]))
+        db.commit()
+    thumb.unlink()
+    session_zip(body["session_id"]).unlink()
+
+
+# ---------- capture jobs ----------
+
+def test_job_list_needs_sign_in(client, users):
+    assert client.get("/api/sessions/jobs").status_code == 401
+    sign_in(client, users["student"])
+    assert client.get("/api/sessions/jobs").status_code == 200
+    assert client.get("/api/sessions/jobs?status=nonsense").status_code == 400
+
+
+def test_student_books_at_the_default_interval_only(client, users, cleanup_jobs):
+    assert client.post("/api/sessions/jobs", json=job_payload()).status_code == 401
+
+    sign_in(client, users["student"])
+    assert client.post("/api/sessions/jobs", json=job_payload(interval_seconds=30)).status_code == 403
+
+    booked = client.post("/api/sessions/jobs", json=job_payload())
+    assert booked.status_code == 201
+    cleanup_jobs.append(booked.get_json()["id"])
+    assert booked.get_json()["interval_seconds"] == 60
+
+    assert client.delete(f"/api/sessions/jobs/{booked.get_json()['id']}").status_code == 403
+
+
+def test_admin_picks_interval_and_cancels(client, users, cleanup_jobs):
+    sign_in(client, users["admin"])
+    booked = client.post("/api/sessions/jobs", json=job_payload(interval_seconds=30))
+    assert booked.status_code == 201
+    cleanup_jobs.append(booked.get_json()["id"])
+    assert client.delete(f"/api/sessions/jobs/{booked.get_json()['id']}").status_code == 200
+
+
+# ---------- editing images ----------
+
+@pytest.fixture
+def image_id(night_of_images):
+    with SessionLocal() as db:
+        return db.query(Image).join(Image.session).filter(
+            ObservingSession.night_of == date.fromisoformat(night_of_images), Image.tags.contains(["moon"])
+        ).one().id
+
+
+def test_editing_images_needs_sign_in(client, image_id):
+    assert client.patch(f"/api/images/{image_id}", json={"tags": ["moon", "clouds"]}).status_code == 401
+
+
+def test_student_can_add_tags_but_not_remove(client, users, image_id):
+    sign_in(client, users["student"])
+    added = client.patch(f"/api/images/{image_id}", json={"tags": ["moon", "clouds"]})
+    assert added.status_code == 200
+    assert added.get_json()["tags"] == ["clouds", "moon"]
+
+    assert client.patch(f"/api/images/{image_id}", json={"tags": ["clouds"]}).status_code == 403
+    assert client.patch(f"/api/images/{image_id}", json={"sharpness": 0.5}).status_code == 403
+
+
+def test_admin_can_remove_tags_and_edit_details(client, users, image_id):
+    with SessionLocal() as db:
+        if not db.query(Target).filter_by(name="Moon").first():
+            db.add(Target(name="Moon", type="moon"))
+            db.commit()
+    sign_in(client, users["admin"])
+    response = client.patch(f"/api/images/{image_id}", json={"tags": [], "sharpness": 0.5, "target": "moon"})
+    assert response.status_code == 200
+    body = response.get_json()
+    assert body["tags"] == [] and body["sharpness"] == 0.5 and body["target"] == "Moon"
+
+
+# ---------- users ----------
+
+def test_only_admins_manage_users(client, users):
+    assert client.get("/api/users").status_code == 401
+    sign_in(client, users["student"])
+    assert client.get("/api/users").status_code == 403
+    assert client.patch(f"/api/users/{users['admin']}", json={"role": "user"}).status_code == 403
+    sign_in(client, users["admin"])
+    assert client.get("/api/users").status_code == 200
