@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from storage import session_zip
 from uuid import uuid4
-
+import zipfile
 import pytest
 
 from db.models import Image, ObservingSession
