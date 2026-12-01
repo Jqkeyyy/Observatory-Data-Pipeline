@@ -14,7 +14,8 @@ from zoneinfo import ZoneInfo
 from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 
-# NASA images can exceed Pillow's default pixel count guard.
+# NASA originals can exceed Pillow's default pixel-count guard. These files are
+# trusted, downloaded locally, and validated before being stored in the archive.
 PILImage.MAX_IMAGE_PIXELS = None
 
 DATA_DIR = Path(__file__).resolve().parent / "data"
@@ -46,7 +47,7 @@ def save_thumbnail(name, picture):
         picture = io.BytesIO(picture)
     try:
         with PILImage.open(picture) as img:
-            img.thumbnail(THUMB_SIZE)
+            img.thumbnail(THUMB_SIZE)  # keeps the picture's shape, unlike resize()
             img.convert("RGB").save(THUMBNAILS_DIR / thumb_name, "JPEG", quality=85)
     except (UnidentifiedImageError, OSError):
         return None
