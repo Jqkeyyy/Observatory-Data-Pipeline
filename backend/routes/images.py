@@ -7,6 +7,7 @@
                  GET   /api/tags
                  GET   /api/sessions                each observing night and how many images it has
     Signed in:   PATCH /api/images/<id>             students can add tags; admins can change anything
+    Admins:      DELETE /api/images/<id>            removes it from the archive
 """
 
 import io
@@ -22,7 +23,7 @@ from sqlalchemy.orm import joinedload
 from auth import admin_required, is_admin, login_required
 from db.models import Image, ObservingSession, Target
 from db.session import SessionLocal
-from storage import DATA_DIR, THUMBNAILS_DIR, session_zip
+from storage import THUMBNAILS_DIR, session_zip
 
 images_bp = Blueprint("images", __name__)
 
@@ -192,55 +193,28 @@ def update_image(image_id):
         db.commit()
         return jsonify(image_json(img))
 
+
 @images_bp.delete("/api/images/<int:image_id>")
 @admin_required
 def delete_image(image_id):
-    """Delete an image record, its relative image file, thumbnail, and zip entry (admins only)."""
+    """Take an image out of the archive (admins only): deletes its database row and its thumbnail.
+    The full-size picture stays inside its night's zip, but nothing can reach it once the row is gone."""
     with SessionLocal() as db:
         img = db.get(Image, image_id) or abort(404)
-        rel_file_path = Path(img.file_path) if img.file_path else None
-        preview_name = Path(img.preview_path).name if img.preview_path else None
-        zip_path = session_zip(img.session_id)
-        entry_name = rel_file_path.name if rel_file_path else None
+        thumb = img.preview_path
         db.delete(img)
+        db.flush()
+        # Only delete the thumbnail file if no other image uses it
+        shared = thumb and db.scalar(select(Image.id).where(Image.preview_path == thumb).limit(1))
         db.commit()
 
-    if rel_file_path and not rel_file_path.is_absolute():
-        base_root = DATA_DIR.resolve()
-        image_file = (base_root / rel_file_path).resolve()
-        try:
-            if base_root in image_file.parents and image_file.is_file():
-                image_file.unlink()
-        except OSError:
-            pass
-
-    if preview_name:
-        thumb_dir = THUMBNAILS_DIR.resolve()
-        preview_file = (THUMBNAILS_DIR / preview_name).resolve()
-        try:
-            if preview_file.parent == thumb_dir and preview_file.is_file():
-                preview_file.unlink()
-        except OSError:
-            pass
-
-    if entry_name and zip_path.is_file():
-        temp_zip = zip_path.parent / f".{zip_path.name}.tmp"
-        try:
-            with zipfile.ZipFile(zip_path, "r") as zin, zipfile.ZipFile(
-                temp_zip, "w", zipfile.ZIP_DEFLATED
-            ) as zout:
-                for item in zin.infolist():
-                    if item.filename != entry_name:
-                        zout.writestr(item, zin.read(item.filename))
-            temp_zip.replace(zip_path)
-        except Exception:
-            temp_zip.unlink(missing_ok=True)
-            raise
-
+    if thumb and not shared:
+        (THUMBNAILS_DIR / Path(thumb).name).unlink(missing_ok=True)
     return "", 204
 
+
 @images_bp.get("/api/tags")
-def list_tags():    # 3. Remove entry from the night's session zip
+def list_tags():
     """Every tag in use with how many images have it, most used first."""
     tag = func.unnest(Image.tags).label("tag")
     query = select(tag, func.count()).select_from(Image).group_by("tag").order_by(func.count().desc(), "tag")
@@ -259,4 +233,3 @@ def list_observing_nights():
     )
     with SessionLocal() as db:
         return jsonify([{"night_of": n.isoformat(), "image_count": c} for n, c in db.execute(query)])
-
