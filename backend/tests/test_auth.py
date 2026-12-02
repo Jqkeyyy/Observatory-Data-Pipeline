@@ -193,6 +193,24 @@ def test_admin_can_remove_tags_and_edit_details(client, users, image_id):
     assert body["tags"] == [] and body["sharpness"] == 0.5 and body["target"] == "Moon"
 
 
+def test_only_admins_delete_images(client, users, image_id):
+    thumb = THUMBNAILS_DIR / f"thumb_pytest_{uuid4().hex}.jpg"
+    thumb.write_bytes(b"fake")
+    with SessionLocal() as db:
+        db.get(Image, image_id).preview_path = thumb.name
+        db.commit()
+
+    assert client.delete(f"/api/images/{image_id}").status_code == 401
+    sign_in(client, users["student"])
+    assert client.delete(f"/api/images/{image_id}").status_code == 403
+
+    sign_in(client, users["admin"])
+    assert client.delete(f"/api/images/{image_id}").status_code == 204
+    assert client.get(f"/api/images/{image_id}").status_code == 404
+    assert not thumb.exists()
+    assert client.delete(f"/api/images/{image_id}").status_code == 404
+
+
 # ---------- users ----------
 
 def test_only_admins_manage_users(client, users):
