@@ -16,9 +16,10 @@ function AuthLinks() {
 
   return (
     <>
-      {user.role === 'admin' && <a href="/admin.html">Admin</a>}
+      {user.role === 'admin' && <a id="Admin" href="/admin.html">Admin</a>}
       <span style={{ color: 'white' }}>{user.name}</span>
       <a
+        id = "SignOut"
         href="/"
         onClick={(e) => {
           e.preventDefault()
