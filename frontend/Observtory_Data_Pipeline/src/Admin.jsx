@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react'
 import './Admin.css'
-import AuthLinks from './AuthLinks.jsx'
 import { useCurrentUser } from './auth.js'
-import { ScheduleSession } from './components'
+import { Navbar, ScheduleSession } from './components'
 
 // Which job statuses show under each queue tab
 const queueTabs = {
@@ -27,29 +26,14 @@ function Admin() {
     if (me === null) location.replace('/signin.html?next=/admin.html')
   }, [me])
 
-  /*Navigation bar that will sit at the top of every page to navigate from page to page. */
-  const nav = (
-    <nav className="navbar">
-      <div className="nav-logo">
-        Whitewater Observatory
-      </div>
-
-      <div className="nav-links">
-        <a href="/">Home</a>
-        <a href="/search.html">Search</a>
-        <AuthLinks />
-      </div>
-    </nav>
-  )
-
   // Hiding the page is just so people don't see controls they can't use.
   // The real protection is the backend: /api/users only answers admins.
-  if (!me) return nav // still checking, or on the way to the sign-in page
+  if (!me) return <Navbar /> // still checking, or on the way to the sign-in page
 
   if (me.role !== 'admin') {
     return (
       <>
-        {nav}
+        <Navbar />
         <main className="admin-content">
           <h1 className="admin-title">Admins only</h1>
           <p className="admin-note">
@@ -64,7 +48,7 @@ function Admin() {
 
   return (
     <>
-      {nav}
+      <Navbar />
 
       <main className="admin-content">
       <h1 className="admin-title">Admin</h1>

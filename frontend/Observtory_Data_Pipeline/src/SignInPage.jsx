@@ -24,14 +24,14 @@ function SignInPage() {
     <>
       {/*Navigation bar that will sit at the top of every page to navigate from page to page. */}
       <nav className="navbar">
-        <div className="nav-logo">
+        <a className="nav-logo" href="/" aria-label="Whitewater Observatory home">
           <img src={logoImg} className="nav-logo-img" alt="UWW Observatory logo" />
           Whitewater Observatory
-        </div>
+        </a>
 
         <div className="nav-links">
           <a id="Home" href="/">Home</a>
-          <a id="Search" href="/search.html">Search</a>
+          <a id="Explore" href="/explore.html">Explore</a>
           <AuthLinks />
         </div>
       </nav>

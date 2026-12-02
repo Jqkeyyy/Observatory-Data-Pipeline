@@ -1,16 +1,12 @@
-import logoImg from './assets/observlogo.png'
-import heroImg from './assets/logoMain.jpg'
 import './App.css'
-import AuthLinks from './AuthLinks.jsx'
+import { Navbar } from './components/index.js'
 import { useEffect, useState } from 'react'
-{/*import Login from './Login.jsx'*/}
 
 function normalizeTag(value) {
   return String(value ?? '').trim().toLowerCase()
 }
 
 function App() {
-  // Pull in featured images for the carousel
   const [images, setImages] = useState([])
 
   useEffect(() => {
@@ -47,55 +43,44 @@ function App() {
   }, [])
 
   return (
-    <>
-      {/*Navigation bar that will sit at the top of every page to navigate from page to page. */}
-      <nav className="navbar">
-        <div className="nav-logo">
-          <img src={logoImg} className="nav-logo-img" alt="UWW Observatory logo" />
-          Whitewater Observatory
-        </div>
-
-        <div className="nav-links">
-          <a id="Home" href="/">Home</a>
-          <a id="Search" href="/search.html">Search</a>
-          <AuthLinks />
-        </div>
-      </nav>
-
-      {/*Center of landing page. Introduces the website and purpose */}
-      <section id="center">
-        <div>
-          <h1>Whitewater Observatory Archive</h1>
-        </div>
-
-        {/* login moving to separate login and signup page
-        <Login />*/}
-      </section>
-
-      <section className="carousel-section">
+    <div className="landing-hero">
+      <div className="hero-bg-carousel" aria-hidden="true">
         <div className="carousel">
           <div className="carousel-move">
             {images.map(({ id, name, url }) => (
               <img key={id ?? url} src={url} alt={name} />
             ))}
           </div>
-          <div aria-hidden className="carousel-move">
+          <div className="carousel-move">
             {images.map(({ id, name, url }) => (
-              <img key={id ?? url} src={url} alt={name} />
+              <img key={`dup-${id ?? url}`} src={url} alt="" />
             ))}
           </div>
         </div>
-      </section>
+      </div>
 
-      <button
-        id="searchButton"
-        type="button"
-        className="search"
-        onClick={() => { location.href = '/search.html' }}
-      >
-        Explore Archive
-      </button>
-    </>
+      <div className="hero-scrim" aria-hidden="true" />
+
+      <div className="hero-foreground">
+        <Navbar />
+
+        <main className="hero-content">
+          {/* Center of landing page. Introduces the website and purpose */}
+          <section id="center">
+            <h1>Whitewater Observatory Archive</h1>
+          </section>
+
+          <button
+            id="searchButton"
+            type="button"
+            className="search"
+            onClick={() => { location.href = '/explore.html' }}
+          >
+            Explore Archive
+          </button>
+        </main>
+      </div>
+    </div>
   )
 }
 

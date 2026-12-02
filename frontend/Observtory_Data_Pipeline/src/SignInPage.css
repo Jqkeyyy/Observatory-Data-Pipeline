@@ -24,6 +24,7 @@ body
   gap: 10px;
   font-size: 1.4rem;
   color: white;
+  text-decoration: none;
 }
 
 .nav-logo-img
@@ -61,7 +62,7 @@ body
   transform: scale(1.1);
 }
 
-#Search:hover 
+#Explore:hover 
 {
   transform: scale(1.1);
 }

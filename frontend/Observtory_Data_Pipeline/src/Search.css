@@ -1,55 +1,17 @@
 #search {
   min-height: 100svh;
-  padding: 16px;
+  padding: 0;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-}
-
-.nav-logo 
-{
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 1.4rem;
-  color: white;
-}
-
-.nav-logo-img
-{
-  height: 45px;
-  width: auto;
-}
-
-.nav-links 
-{
-  align-items: center;
-  display: flex;
-  gap: 2vw;
-}
-
-.nav-links a 
-{
-  color: var(--text);
-  text-decoration: none;
-  font-weight: 500;
-  transition: 0.25s;
-}
-
-.navbar 
-{
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 20px 40px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
 }
 
 .archive-layout {
   width: 100%;
   max-width: 1900px;
   align-self: center;
+  padding: 16px;
+  box-sizing: border-box;
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);
   gap: 16px;
@@ -302,16 +264,16 @@ dialog {
   }
 
   .modal-body {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-      gap: 16px;
-      align-items: start;
-      width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+    align-items: start;
+    width: 100%;
 
-      &.has-sidebar {
-        grid-template-columns: 270px minmax(0, 1fr);
-      }
+    &.has-sidebar {
+      grid-template-columns: 270px minmax(0, 1fr);
     }
+  }
 
   .modal-sidebar {
     padding: 14px;
@@ -477,16 +439,6 @@ dialog {
   }
 }
 
-@media (max-width: 820px) {
-  dialog .modal-body {
-    grid-template-columns: 1fr;
-  }
-
-  dialog img {
-    height: min(65svh, 640px);
-  }
-}
-
 .tag-chip {
   display: inline-flex;
   align-items: center;
@@ -519,6 +471,28 @@ dialog {
   color: #e74c3c;
 }
 
+#searchButton {
+  margin-top: 32px;
+  width: 300px;
+  max-width: 100%;
+  align-self: center;
+  font-size: 1.25rem;
+  padding: 0.75rem 1.75rem;
+  border-radius: 999px;
+  border: none;
+  background-color: var(--accent);
+  color: black;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+  transition: transform 0.2s ease, box-shadow 0.2s ease;
+}
+
+#searchButton:hover {
+  transform: scale(1.05);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.6);
+}
+
 @media (max-width: 1200px) {
   .results {
     grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -537,9 +511,7 @@ dialog {
   .results {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
-}
 
-@media (max-width: 820px) {
   dialog .modal-body,
   dialog .modal-body.has-sidebar {
     grid-template-columns: 1fr;
