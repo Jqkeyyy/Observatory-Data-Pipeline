@@ -70,8 +70,13 @@ function Admin() {
       <h1 className="admin-title">Admin</h1>
 
       <div className="admin-columns">
-      <div>
       <section className="admin-section">
+        <h2>Users</h2>
+        <UsersTable me={me} />
+      </section>
+
+      <div className="admin-stack">
+      <section className="admin-section sessions">
         <h2>Observatory sessions</h2>
         <button type="button" onClick={() => { setIsModalOpen(true); setSuccessMsg('') }}>
           Schedule New Session
@@ -79,13 +84,8 @@ function Admin() {
         {successMsg && <p className="success-msg">{successMsg}</p>}
       </section>
 
-      <section className="admin-section">
-        <h2>Users</h2>
-        <UsersTable me={me} />
-      </section>
-      </div>
-
       <JobQueue refreshKey={successMsg} />
+      </div>
       </div>
       </main>
 
