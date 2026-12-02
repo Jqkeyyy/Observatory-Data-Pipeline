@@ -1,3 +1,4 @@
+import logoImg from './assets/observlogo.png'
 import { useEffect, useState } from 'react'
 import './Admin.css'
 import AuthLinks from './AuthLinks.jsx'
@@ -31,12 +32,13 @@ function Admin() {
   const nav = (
     <nav className="navbar">
       <div className="nav-logo">
-        Whitewater Observatory
-      </div>
+          <img src={logoImg} className="nav-logo-img" alt="UWW Observatory logo" />
+          Whitewater Observatory
+        </div>
 
       <div className="nav-links">
-        <a href="/">Home</a>
-        <a href="/search.html">Search</a>
+        <a id="Home" href="/">Home</a>
+        <a id="Search" href="/search.html">Search</a>
         <AuthLinks />
       </div>
     </nav>
