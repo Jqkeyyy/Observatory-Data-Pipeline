@@ -1,5 +1,4 @@
 import logoImg from './assets/observlogo.png'
-import heroImg from './assets/logoMain.jpg'
 import './App.css'
 import AuthLinks from './AuthLinks.jsx'
 import { useEffect, useState } from 'react'
@@ -61,18 +60,8 @@ function App() {
           <AuthLinks />
         </div>
       </nav>
-
-      {/*Center of landing page. Introduces the website and purpose */}
-      <section id="center">
-        <div>
-          <h1>Whitewater Observatory Archive</h1>
-        </div>
-
-        {/* login moving to separate login and signup page
-        <Login />*/}
-      </section>
-
-      <section className="carousel-section">
+      
+       <section className="carousel-section">
         <div className="carousel">
           <div className="carousel-move">
             {images.map(({ id, name, url }) => (
@@ -85,7 +74,12 @@ function App() {
             ))}
           </div>
         </div>
-      </section>
+
+      {/*Center of landing page. Introduces the website and purpose */}
+      <section id="center">
+        <div>
+          <h1>Whitewater Observatory Archive</h1>
+        </div>
 
       <button
         id="searchButton"
@@ -95,6 +89,8 @@ function App() {
       >
         Explore Archive
       </button>
+      </section>
+      </section>
     </>
   )
 }
