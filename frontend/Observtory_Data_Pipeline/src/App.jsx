@@ -1,5 +1,5 @@
 import './App.css'
-import { Navbar } from './components'
+import { Footer, Navbar } from './components'
 import { useEffect, useState } from 'react'
 
 function normalizeTag(value) {
@@ -78,6 +78,7 @@ function App() {
       </button>
       </section>
       </section>
+      <Footer />
     </>
   )
 }
