@@ -1,0 +1,41 @@
+/* Copyright (C) 2026 University of Wisconsin Whitewater
+ * SPDX-License-Identifier: GPL-3.0-only
+ * See LICENSE in the project root for license terms.
+ */
+
+.site-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px 16px;
+  width: 100%;
+  margin-top: auto;
+  padding: 10px 20px;
+  box-sizing: border-box;
+  border-top: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(10, 14, 22, 0.72);
+  color: var(--text, #e5e5e5);
+  font-size: 0.75rem;
+  text-align: center;
+}
+
+.site-footer p {
+  margin: 0;
+}
+
+.site-footer a {
+  color: var(--text-h, #ffffff);
+  text-underline-offset: 3px;
+}
+
+.site-footer-links {
+  display: flex;
+  gap: 16px;
+}
+
+@media (max-width: 720px) {
+  .site-footer {
+    padding: 10px 16px;
+  }
+}
