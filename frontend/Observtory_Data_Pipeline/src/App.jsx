@@ -1,6 +1,6 @@
-import logoImg from './assets/observlogo.png'
+import heroImg from './assets/logoMain.jpg'
 import './App.css'
-import AuthLinks from './AuthLinks.jsx'
+import { Navbar } from './components'
 import { useEffect, useState } from 'react'
 {/*import Login from './Login.jsx'*/}
 
@@ -47,21 +47,19 @@ function App() {
 
   return (
     <>
-      {/*Navigation bar that will sit at the top of every page to navigate from page to page. */}
-      <nav className="navbar">
-        <div className="nav-logo">
-          <img src={logoImg} className="nav-logo-img" alt="UWW Observatory logo" />
-          Whitewater Observatory
+      <Navbar />
+
+      {/*Center of landing page. Introduces the website and purpose */}
+      <section id="center">
+        <div>
+          <h1>Whitewater Observatory Archive</h1>
         </div>
 
-        <div className="nav-links">
-          <a id="Home" href="/">Home</a>
-          <a id="Search" href="/search.html">Search</a>
-          <AuthLinks />
-        </div>
-      </nav>
-      
-       <section className="carousel-section">
+        {/* login moving to separate login and signup page
+        <Login />*/}
+      </section>
+
+      <section className="carousel-section">
         <div className="carousel">
           <div className="carousel-move">
             {images.map(({ id, name, url }) => (

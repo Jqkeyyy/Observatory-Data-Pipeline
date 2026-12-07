@@ -1,49 +1,9 @@
 #search {
   min-height: 100svh;
-  padding: 16px;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 16px;
-}
-
-.nav-logo 
-{
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-size: 1.4rem;
-  color: white;
-}
-
-.nav-logo-img
-{
-  height: 45px;
-  width: auto;
-}
-
-.nav-links 
-{
-  align-items: center;
-  display: flex;
-  gap: 2vw;
-}
-
-.nav-links a 
-{
-  color: var(--text);
-  text-decoration: none;
-  font-weight: 500;
-  transition: 0.25s;
-}
-
-.navbar 
-{
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 20px 40px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.15);
 }
 
 .archive-layout {

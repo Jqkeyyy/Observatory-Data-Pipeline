@@ -1,6 +1,5 @@
-import logoImg from './assets/observlogo.png'
 import "./SignInPage.css"
-import AuthLinks from "./AuthLinks.jsx"
+import { Navbar } from './components'
 import { googleSignInUrl, useCurrentUser } from "./auth.js"
 
 // What to show when the backend sends someone back with ?login_error=
@@ -22,19 +21,7 @@ function SignInPage() {
 
   return (
     <>
-      {/*Navigation bar that will sit at the top of every page to navigate from page to page. */}
-      <nav className="navbar">
-        <div className="nav-logo">
-          <img src={logoImg} className="nav-logo-img" alt="UWW Observatory logo" />
-          Whitewater Observatory
-        </div>
-
-        <div className="nav-links">
-          <a id="Home" href="/">Home</a>
-          <a id="Search" href="/search.html">Search</a>
-          <AuthLinks />
-        </div>
-      </nav>
+      <Navbar />
 
       <div className="signin-page">
         <div className="signin-card">
