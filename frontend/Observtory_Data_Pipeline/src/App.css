@@ -178,6 +178,7 @@
   object-fit: cover;
   flex-shrink: 0;
   filter: brightness(80%);
+  filter: contrast(120%);
 }
 
 @keyframes slide
