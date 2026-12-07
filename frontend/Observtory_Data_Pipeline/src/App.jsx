@@ -49,15 +49,6 @@ function App() {
     <>
       <Navbar />
 
-      {/*Center of landing page. Introduces the website and purpose */}
-      <section id="center">
-        <div>
-          <h1>Whitewater Observatory Archive</h1>
-        </div>
-
-        {/* login moving to separate login and signup page
-        <Login />*/}
-      </section>
 
       <section className="carousel-section">
         <div className="carousel">
