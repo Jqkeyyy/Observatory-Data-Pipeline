@@ -72,7 +72,12 @@ function App() {
             ))}
           </div>
         </div>
-      </section>
+
+      {/*Center of landing page. Introduces the website and purpose */}
+      <section id="center">
+        <div>
+          <h1>Whitewater Observatory Archive</h1>
+        </div>
 
       <button
         id="searchButton"
@@ -82,6 +87,8 @@ function App() {
       >
         Explore Archive
       </button>
+      </section>
+      </section>
     </>
   )
 }
