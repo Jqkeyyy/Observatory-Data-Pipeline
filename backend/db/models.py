@@ -92,9 +92,9 @@ class SessionJob(Base):
 
 
 class User(Base):
-    """role "user" = student: can add tags to images and book capture sessions.
-    role "admin" = professor: can also change the capture interval, cancel any session,
-    remove tags, edit an image's target/exposure/sharpness, and manage users."""
+    """role "user" = student: can add tags to images.
+    role "admin" = professor: can also create and cancel capture sessions (and pick their interval),
+    remove tags, edit an image's target/exposure/sharpness, delete images, and manage users."""
 
     __tablename__ = "users"  # "user" is a reserved word in Postgres
     __table_args__ = (

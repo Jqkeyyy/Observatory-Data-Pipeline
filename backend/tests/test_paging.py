@@ -1,5 +1,7 @@
 """/api/images sends one page at a time, so it works however many pictures a night has."""
 
+from datetime import date, timedelta
+
 import pytest
 
 
@@ -31,7 +33,37 @@ def test_count_follows_filters(client, night_of_images):
     assert response.headers["X-Total-Count"] == "1"
 
 
-@pytest.mark.parametrize("query", ["limit=0", "limit=-5", "limit=201", "limit=abc", "offset=-1", "night=yesterday"])
+def count(client, query):
+    response = client.get(f"/api/images?{query}")
+    assert response.status_code == 200, response.get_json()
+    return int(response.headers["X-Total-Count"])
+
+
+def test_night_range(client, night_of_images):
+    night = date.fromisoformat(night_of_images)
+    day_before = (night - timedelta(days=1)).isoformat()
+    assert count(client, f"night_from={night_of_images}&night_to={night_of_images}") == 5
+    assert count(client, f"night={night_of_images}&night_from={night_of_images}") == 5
+    assert count(client, f"night={night_of_images}&night_to={day_before}") == 0
+
+
+def test_every_tag_has_to_match(client, night_of_images):
+    assert count(client, f"night={night_of_images}&tag=MOON") == 1  # tags are matched in lowercase
+    assert count(client, f"night={night_of_images}&tag=moon&tag=moon") == 1
+    assert count(client, f"night={night_of_images}&tag=moon&tag=clouds") == 0
+
+
+def test_keyword_matches_tags_and_dates(client, night_of_images):
+    assert count(client, f"night={night_of_images}&q=oo") == 1  # part of the "moon" tag
+    assert count(client, f"night={night_of_images}&q={night_of_images}") == 5  # the night's date
+    assert count(client, f"night={night_of_images}&q=100%25") == 0  # % is a plain character, not a wildcard
+    assert count(client, f"night={night_of_images}&q=+") == 5  # blank keyword is ignored
+
+
+@pytest.mark.parametrize("query", [
+    "limit=0", "limit=-5", "limit=201", "limit=abc", "offset=-1", "night=yesterday",
+    "night_from=soon", "night_to=later", "night_from=2026-02-01&night_to=2026-01-01",
+])
 def test_bad_paging_values_are_400_json(client, query):
     response = client.get(f"/api/images?{query}")
     assert response.status_code == 400

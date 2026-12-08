@@ -135,17 +135,20 @@ def test_job_list_needs_sign_in(client, users):
     assert client.get("/api/sessions/jobs?status=nonsense").status_code == 400
 
 
-def test_student_books_at_the_default_interval_only(client, users, cleanup_jobs):
+def test_only_admins_create_jobs(client, users, cleanup_jobs):
     assert client.post("/api/sessions/jobs", json=job_payload()).status_code == 401
 
     sign_in(client, users["student"])
+    assert client.post("/api/sessions/jobs", json=job_payload()).status_code == 403
     assert client.post("/api/sessions/jobs", json=job_payload(interval_seconds=30)).status_code == 403
 
+    sign_in(client, users["admin"])
     booked = client.post("/api/sessions/jobs", json=job_payload())
     assert booked.status_code == 201
     cleanup_jobs.append(booked.get_json()["id"])
-    assert booked.get_json()["interval_seconds"] == 60
+    assert booked.get_json()["interval_seconds"] == 60  # the default when no interval is sent
 
+    sign_in(client, users["student"])
     assert client.delete(f"/api/sessions/jobs/{booked.get_json()['id']}").status_code == 403
 
 

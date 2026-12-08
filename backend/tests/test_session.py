@@ -103,7 +103,7 @@ def job(client, users, device):
 
 
 def test_create_job(client, users, device):
-    sign_in(client, users["student"])
+    sign_in(client, users["admin"])
 
     response = client.post(URL, json=job_payload())
 
@@ -156,7 +156,7 @@ def test_noninteger_interval(client, users):
     assert response.status_code == 400
 
 
-def test_student_changes_interval(client, users):
+def test_student_cannot_create_job(client, users):
     sign_in(client, users["student"])
 
     response = client.post(

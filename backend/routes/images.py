@@ -1,6 +1,6 @@
 """The picture archive: browsing images, editing their details, tags, and observing nights.
 
-    Anyone:      GET   /api/images                  newest first, 50 at a time (see list_images)
+    Anyone:      GET   /api/images                  newest first, 50 at a time, with search filters (see list_images)
                  GET   /api/images/<id>
                  GET   /api/images/<id>/thumbnail   960x540 preview for grid cards
                  GET   /api/images/<id>/original    full-size picture, pulled out of the night's zip
@@ -17,7 +17,7 @@ from datetime import date
 from pathlib import Path
 
 from flask import Blueprint, abort, jsonify, request, send_file, send_from_directory
-from sqlalchemy import func, select
+from sqlalchemy import Text, cast, func, or_, select
 from sqlalchemy.orm import joinedload
 
 from auth import admin_required, is_admin, login_required
@@ -66,11 +66,27 @@ def whole_number_arg(name, default, low, high):
     return value
 
 
+def date_arg(name):
+    """?name= as a date like 2026-10-12, None if it's missing, or a 400 if it's not a date."""
+    raw = request.args.get(name)
+    if not raw:
+        return None
+    try:
+        return date.fromisoformat(raw)
+    except ValueError:
+        abort(400, f"{name} must look like 2026-10-12")
+
+
 @images_bp.get("/api/images")
 @images_bp.get("/api/images/thumbnails")
 def list_images():
     """Images newest first, one page at a time, so it works no matter how many pictures a night has.
-    Filters:  ?target=Moon  ?night=2026-10-12  ?tag=clouds
+    Filters (all optional, and they combine):
+              ?target=Moon
+              ?night=2026-10-12                            one observing night
+              ?night_from=2026-10-01&night_to=2026-10-31   a range of nights (either end can be left out)
+              ?tag=clouds&tag=moon                         images that have every tag listed
+              ?q=jupiter                                   keyword: matches the target, a tag, or the night's date
     Paging:   ?limit=50 (up to 200)  ?offset=50 skips the first 50.
               "Load more" asks for offset = how many images you already have.
     The X-Total-Count header says how many images match the filters in all,
@@ -78,13 +94,24 @@ def list_images():
     filters = []
     if target := request.args.get("target"):
         filters.append(Image.target.has(Target.name.ilike(target)))
-    if night := request.args.get("night"):
-        try:
-            filters.append(Image.session.has(ObservingSession.night_of == date.fromisoformat(night)))
-        except ValueError:
-            abort(400, "night must look like 2026-10-12")
-    if tag := request.args.get("tag"):
-        filters.append(Image.tags.contains([tag.strip().lower()]))
+    if night := date_arg("night"):
+        filters.append(Image.session.has(ObservingSession.night_of == night))
+    night_from, night_to = date_arg("night_from"), date_arg("night_to")
+    if night_from and night_to and night_from > night_to:
+        abort(400, "night_from must be on or before night_to")
+    if night_from:
+        filters.append(Image.session.has(ObservingSession.night_of >= night_from))
+    if night_to:
+        filters.append(Image.session.has(ObservingSession.night_of <= night_to))
+    if tags := sorted({t.strip().lower() for t in request.args.getlist("tag") if t.strip()}):
+        filters.append(Image.tags.contains(tags))
+    if q := (request.args.get("q") or "").strip():
+        # autoescape: a % or _ in the keyword is matched as itself, not as a wildcard
+        filters.append(or_(
+            Image.target.has(Target.name.icontains(q, autoescape=True)),
+            func.array_to_string(Image.tags, " ", type_=Text).icontains(q, autoescape=True),
+            Image.session.has(cast(ObservingSession.night_of, Text).icontains(q, autoescape=True)),
+        ))
 
     limit = whole_number_arg("limit", PAGE_SIZE, 1, MAX_PAGE_SIZE)
     offset = whole_number_arg("offset", 0, 0, 10**9)
