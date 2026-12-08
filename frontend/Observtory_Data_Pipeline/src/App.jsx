@@ -1,8 +1,6 @@
-import heroImg from './assets/logoMain.jpg'
 import './App.css'
 import { Navbar } from './components'
 import { useEffect, useState } from 'react'
-{/*import Login from './Login.jsx'*/}
 
 function normalizeTag(value) {
   return String(value ?? '').trim().toLowerCase()

@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Editor/OS files that shouldn't be committed
+.liveui.json
+*.lnk
