@@ -93,9 +93,12 @@ function ScrollableTagList({
   labelMap,
   disabled = false,
   maxHeight = 260,
+  lockedTags = [], // checked tags that can't be unchecked (students can't remove tags)
 }) {
   const [filterText, setFilterText] = useState('')
   const selectedSet = new Set(selectedTags.map(normalizeTag).filter(Boolean))
+  const lockedSet = new Set(lockedTags.map(normalizeTag).filter(Boolean))
+  const canClear = selectedTags.some((t) => !lockedSet.has(normalizeTag(t)))
   const query = filterText.trim().toLowerCase()
 
   const visibleOptions = options.filter((opt) => {
@@ -106,7 +109,7 @@ function ScrollableTagList({
 
   function toggleTag(tagValue) {
     const norm = normalizeTag(tagValue)
-    if (!norm) return
+    if (!norm || lockedSet.has(norm)) return
     if (selectedSet.has(norm)) {
       onChange(selectedTags.filter((t) => normalizeTag(t) !== norm))
     } else {
@@ -118,12 +121,12 @@ function ScrollableTagList({
     <div className="sidebar-tag-panel">
       <div className="sidebar-tag-header">
         <span>Tags ({selectedTags.length})</span>
-        {selectedTags.length > 0 && (
+        {canClear && (
           <button
             type="button"
             className="link-button"
             disabled={disabled}
-            onClick={() => onChange([])}
+            onClick={() => onChange(selectedTags.filter((t) => lockedSet.has(normalizeTag(t))))}
           >
             Clear
           </button>
@@ -151,12 +154,17 @@ function ScrollableTagList({
           visibleOptions.map((opt) => {
             const norm = normalizeTag(opt)
             const checked = selectedSet.has(norm)
+            const locked = lockedSet.has(norm)
             return (
-              <label key={norm} className="sidebar-tag-item">
+              <label
+                key={norm}
+                className="sidebar-tag-item"
+                title={locked ? 'Only admins can remove tags' : undefined}
+              >
                 <input
                   type="checkbox"
                   checked={checked}
-                  disabled={disabled}
+                  disabled={disabled || locked}
                   onChange={() => toggleTag(norm)}
                 />
                 <span>{formatTagLabel(norm, labelMap)}</span>
@@ -169,21 +177,16 @@ function ScrollableTagList({
   )
 }
 
-function TagAdder({ image, availableTags, labelMap, onUpdated }) {
+// The parent gives this a key made of the image id and its tags,
+// so the form starts fresh whenever another image opens or the tags are saved.
+// canRemove: admins can uncheck tags; everyone else can only add them (the server enforces this too).
+function TagAdder({ image, availableTags, labelMap, onUpdated, canRemove }) {
   const [selectedTags, setSelectedTags] = useState(() =>
     Array.from(new Set((image?.tags ?? []).map(normalizeTag).filter(Boolean)))
   )
   const [customTag, setCustomTag] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-
-  const imageTagKey = (image?.tags ?? []).map(normalizeTag).filter(Boolean).join('\0')
-
-  useEffect(() => {
-    setSelectedTags(Array.from(new Set((image?.tags ?? []).map(normalizeTag).filter(Boolean))))
-    setCustomTag('')
-    setError('')
-  }, [image?.id, imageTagKey])
 
   const normalizedCustom = normalizeTag(customTag)
   const nextTags = Array.from(
@@ -211,7 +214,9 @@ function TagAdder({ image, availableTags, labelMap, onUpdated }) {
   async function handleSaveTags(e) {
     e.preventDefault()
     if (!hasChanges) {
-      setError('Check a new tag, uncheck a tag to remove it, or enter a custom tag.')
+      setError(canRemove
+        ? 'Check a new tag, uncheck a tag to remove it, or enter a custom tag.'
+        : 'Check a new tag or enter a custom tag.')
       return
     }
 
@@ -231,9 +236,7 @@ function TagAdder({ image, availableTags, labelMap, onUpdated }) {
         throw new Error(data.error || data.detail || `Request failed (${res.status})`)
       }
 
-      onUpdated(data.tags ?? nextTags)
-      setSelectedTags(Array.from(new Set((data.tags ?? nextTags).map(normalizeTag).filter(Boolean))))
-      setCustomTag('')
+      onUpdated(data.tags ?? nextTags) // new tags give this form a new key, which resets it
     } catch (err) {
       setError(err.message || 'Could not update tags.')
     } finally {
@@ -253,6 +256,7 @@ function TagAdder({ image, availableTags, labelMap, onUpdated }) {
         labelMap={labelMap}
         disabled={saving}
         maxHeight={160}
+        lockedTags={canRemove ? [] : existingNormalized}
       />
 
       <input
@@ -289,40 +293,6 @@ function mapImage(img) {
   }
 }
 
-function matchesSearch(image, { keyword, startDate, endDate, tags }) {
-  if (Array.isArray(tags) && tags.length > 0) {
-    const imageTagSet = new Set((image.tags ?? []).map(normalizeTag).filter(Boolean))
-    const hasAllSelectedTags = tags.every((t) => imageTagSet.has(normalizeTag(t)))
-    if (!hasAllSelectedTags) {
-      return false
-    }
-  }
-
-  const q = keyword.trim().toLowerCase()
-  if (q) {
-    const haystack = [
-      image.target,
-      image.night_of,
-      image.name,
-      ...(image.tags ?? []),
-    ]
-      .join(' ')
-      .toLowerCase()
-    if (!haystack.includes(q)) {
-      return false
-    }
-  }
-
-  if (startDate && image.night_of && image.night_of < startDate) {
-    return false
-  }
-  if (endDate && image.night_of && image.night_of > endDate) {
-    return false
-  }
-
-  return true
-}
-
 function Search() {
   const dialog = useRef(null)
   const [user, setUser] = useState(null)
@@ -349,19 +319,13 @@ function Search() {
   const [pageImages, setPageImages] = useState([])
 
   const [total, setTotal] = useState(0)
-  const [tags, setTags] = useState([])
+  const [searchError, setSearchError] = useState('')
+  const [tags, setTags] = useState(() => tagChoices.map(normalizeTag))
   const [page, setPage] = useState(0)
   const [filtersOpen, setFiltersOpen] = useState(false)
 
   const labelMap = new Map(tagChoices.map((t) => [normalizeTag(t), t]))
   const isAdmin = user?.role === 'admin'
-  const hasClientFilter = Boolean(
-    filters.keyword.trim() ||
-    filters.tags.length > 1 ||
-    (filters.startDate && filters.endDate && filters.startDate !== filters.endDate) ||
-    (filters.startDate && !filters.endDate) ||
-    (!filters.startDate && filters.endDate)
-  )
 
   function applySearch(nextTagsOverride) {
     const activeTags = Array.isArray(nextTagsOverride) ? nextTagsOverride : tagsInput
@@ -401,55 +365,50 @@ function Search() {
 
   // Every tag in use, merged with preset tagChoices for selection
   useEffect(() => {
-    const presetNormalized = tagChoices.map(normalizeTag)
-    setTags(presetNormalized)
-
     fetch('/api/tags')
       .then((res) => res.json())
       .then((data) => {
+        const presetNormalized = tagChoices.map(normalizeTag)
         const apiTags = Array.isArray(data) ? data.map((t) => normalizeTag(t.tag)) : []
         setTags(Array.from(new Set([...presetNormalized, ...apiTags])).filter(Boolean))
       })
       .catch((err) => console.error('Could not load tags:', err))
   }, [])
 
+  // The server does all the filtering, so a search covers the whole archive, not just the newest pictures
   useEffect(() => {
     const controller = new AbortController()
-    const exactSingleNight =
-      filters.startDate && filters.endDate && filters.startDate === filters.endDate
-        ? filters.startDate
-        : ''
-
-    // If keyword, multiple tags, or a multi-day/open-ended date range is active, pull a larger batch
-    const fetchLimit = hasClientFilter ? 200 : perPage
-    const baseOffset = hasClientFilter ? 0 : page * perPage
-    const params = new URLSearchParams({ limit: fetchLimit, offset: baseOffset })
-    if (filters.tags.length === 1) params.set('tag', filters.tags[0])
-    if (exactSingleNight) params.set('night', exactSingleNight)
+    const params = new URLSearchParams({ limit: perPage, offset: page * perPage })
+    const keyword = filters.keyword.trim()
+    if (keyword) params.set('q', keyword)
+    if (filters.startDate) params.set('night_from', filters.startDate)
+    if (filters.endDate) params.set('night_to', filters.endDate)
+    filters.tags.forEach((tag) => params.append('tag', tag)) // images must have every selected tag
 
     fetch(`/api/images?${params}`, { signal: controller.signal })
-      .then((res) => {
-        if (!res.ok) throw new Error(`server said ${res.status}`)
-        const headerTotal = Number(res.headers.get('X-Total-Count'))
-        return res.json().then((data) => ({ data, headerTotal }))
+      .then(async (res) => {
+        const data = await res.json().catch(() => null)
+        // e.g. "night_from must be on or before night_to"
+        if (!res.ok) throw new Error(data?.error || `Server said ${res.status}`)
+        return { data, headerTotal: Number(res.headers.get('X-Total-Count')) }
       })
       .then(({ data, headerTotal }) => {
-        const items = Array.isArray(data) ? data.map(mapImage) : []
-        const filtered = items.filter((img) => matchesSearch(img, filters))
-        setTotal(hasClientFilter ? filtered.length : headerTotal)
-        setPageImages(filtered)
+        setSearchError('')
+        setTotal(headerTotal)
+        setPageImages(Array.isArray(data) ? data.map(mapImage) : [])
       })
-      .catch((err) => err.name !== 'AbortError' && console.error('Could not load images:', err))
+      .catch((err) => {
+        if (err.name === 'AbortError') return
+        console.error('Could not load images:', err)
+        setSearchError(err.message || 'Could not load images.')
+        setTotal(0)
+        setPageImages([])
+      })
 
     return () => controller.abort()
-  }, [page, filters, hasClientFilter])
+  }, [page, filters])
 
-  const pageStart = hasClientFilter ? page * perPage : 0
-  const visibleImages = hasClientFilter
-    ? pageImages.slice(pageStart, pageStart + perPage)
-    : pageImages
-  const effectiveTotal = hasClientFilter ? pageImages.length : total
-  const totalPages = Math.ceil(effectiveTotal / perPage)
+  const totalPages = Math.ceil(total / perPage)
 
   let firstNumber = page - 2
   if (firstNumber > totalPages - 5) {
@@ -622,11 +581,13 @@ function Search() {
 
         <main className="archive-main">
           <div className="results-meta">
-            <span>{effectiveTotal} image{effectiveTotal === 1 ? '' : 's'}</span>
+            {searchError
+              ? <span className="tag-error" role="alert">{searchError}</span>
+              : <span>{total} image{total === 1 ? '' : 's'}</span>}
           </div>
 
           <ul className="results">
-            {visibleImages.map((image) => (
+            {pageImages.map((image) => (
               <li key={image.id ?? image.url}>
                 <button type="button" onClick={() => open(image)}>
                   <img
@@ -677,7 +638,9 @@ function Search() {
                     <div className="modal-sidebar-section">
                       <h3>Add Tags</h3>
                       <TagAdder
+                        key={`${big.id}:${(big.tags ?? []).join(',')}`}
                         image={big}
+                        canRemove={isAdmin}
                         availableTags={tags}
                         labelMap={labelMap}
                         onUpdated={(updatedTags) => handleImageTagsUpdated(big.id, updatedTags)}

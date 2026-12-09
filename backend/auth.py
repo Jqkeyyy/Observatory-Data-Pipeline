@@ -271,8 +271,7 @@ def update_user(user_id):
 @bp.delete("/api/users/<int:user_id>")
 @admin_required
 def delete_user(user_id):
-    """Removes the account and signs them out. Sessions they booked stay, with no name on them.
-    They can still sign in again later as a new normal user.
+    """Removes the account and signs them out. They can still sign in again later as a new normal user.
     Admins can't be deleted directly: change them to "user" first, so removing an admin takes two steps."""
     if user_id == g.user.id:
         return jsonify({"error": "you can't delete yourself"}), 400

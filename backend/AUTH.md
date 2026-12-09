@@ -1,0 +1,137 @@
+Sign-in and permissions
+=======================
+
+People sign in with their Google account. There is no separate sign-up:
+the first time someone signs in, an account is made for them as a normal
+user (student).
+
+Admins (professors) are set on the Admin page.
+
+People listed in ADMIN_EMAILS (for example Dr. Nine) are always admins.
+Nobody can remove them or turn them into normal users from the website.
+Use the email of the Google account they actually sign in with.
+
+
+Setting it up
+-------------
+
+1. pip install -r requirements.txt
+2. python -m alembic upgrade head
+3. Put the .env file from #envs in the backend folder
+4. Open http://localhost:5173 in the browser
+   (not 127.0.0.1, or signing in won't work)
+
+The server still starts without the Google settings. Signing in just
+shows an error until they're in the .env file.
+
+
+Settings in the .env file
+-------------------------
+
+SECRET_KEY
+    Keeps people signed in. Without it, everyone gets signed out
+    whenever the server restarts.
+
+GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET
+    Needed for Google sign-in.
+
+ADMIN_EMAILS
+    People who are always admins. Separate emails with commas.
+
+ALLOWED_EMAIL_DOMAINS
+    Optional. Only lets these email domains sign in, for example uww.edu
+
+PI_API_KEY
+    A password the Pi uses to talk to the server. The Pi needs the
+    same value.
+
+OAUTH_REDIRECT_URI
+    Only needed when the site moves off localhost.
+
+SESSION_COOKIE_SECURE=1
+    Only once the site uses https.
+
+
+Who can do what
+---------------
+
+Anyone, without signing in:
+- Look at images, tags and observing nights
+
+Signed-in users (students):
+- Add tags to images
+- See scheduled capture sessions
+- Book a capture session (one picture every 60 seconds)
+
+Admins (professors):
+- Everything students can do
+- Remove tags
+- Change an image's target, exposure or sharpness
+- Delete images
+- Pick a different capture interval (30 seconds at the fastest)
+- Cancel capture sessions
+- Make someone an admin or a normal user, and delete accounts
+
+The Pi:
+- Gets its jobs and uploads pictures using PI_API_KEY, not Google sign-in
+
+On the Admin page:
+- You can't change your own role, or a permanent admin's.
+- To delete an admin, change them to a normal user first.
+- A deleted person can sign in again later as a normal user.
+
+
+If sign-in fails
+----------------
+
+The sign-in page shows a message. The reason is one of:
+- cancelled: they closed the Google window
+- unverified_email: their Google email isn't verified
+- domain_not_allowed: their email isn't in ALLOWED_EMAIL_DOMAINS
+- email_in_use: that email belongs to a different Google account
+
+
+For developers
+--------------
+
+Frontend:
+- Call the API with /api/... (not http://127.0.0.1:5000), or the
+  sign-in cookie won't be sent.
+- The Navbar already has the Sign In / Sign Out links (AuthLinks).
+- In src/auth.js:
+    useCurrentUser()     who's signed in: undefined while loading,
+                         null if signed out, otherwise the user
+    googleSignInUrl()    link for a "Sign in with Google" button
+    signOut()            signs out
+
+A user looks like:
+    { id, email, name, picture_url, role, permanent_admin,
+      created_at, last_login_at }
+role is "user" or "admin".
+
+Backend: put one of these above a route.
+    @login_required    anyone signed in
+    @admin_required    admins only
+    @pi_required       only the Pi
+
+Inside the route, g.user is the signed-in person, and is_admin() checks
+for an admin.
+
+Errors from the server:
+    401  not signed in (or the Pi sent the wrong key)
+    403  signed in, but not allowed to do that
+
+
+Google settings (already set up)
+--------------------------------
+
+These are in the Google Cloud Console, under Google Auth Platform.
+
+- Clients: the sign-in address is
+  http://localhost:5173/api/auth/callback
+  When the site gets a real address, add that one too and set
+  OAUTH_REDIRECT_URI to it.
+
+- Audience > Test users: while the app is in Testing mode, only people
+  on this list can sign in. Add everyone who needs to, or publish the
+  app.
