@@ -351,6 +351,7 @@ function Search() {
   const [total, setTotal] = useState(0)
   const [tags, setTags] = useState([])
   const [page, setPage] = useState(0)
+  const [filtersOpen, setFiltersOpen] = useState(false)
 
   const labelMap = new Map(tagChoices.map((t) => [normalizeTag(t), t]))
   const isAdmin = user?.role === 'admin'
@@ -542,7 +543,15 @@ function Search() {
       <Navbar />
 
       <div className="archive-layout">
-        <aside className="controls">
+        <aside className={`controls${filtersOpen ? '' : ' is-collapsed'}`}>
+          <button
+            type="button"
+            className="filter-toggle secondary"
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen(!filtersOpen)}
+          >
+            {filtersOpen ? 'Hide filters' : 'Show filters'}
+          </button>
           <div className="filter-group">
             <label htmlFor="keywordSearch">Keyword</label>
             <input
@@ -551,9 +560,16 @@ function Search() {
               placeholder="Search by keyword"
               value={keywordInput}
               onChange={(e) => setKeywordInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') applySearch()
-              }}
+              onKeyDown={(e) => 
+                {
+                if (e.key === 'Enter') 
+                  {
+                  applySearch()
+                  setFiltersOpen(false)    // ADDED
+                  }
+                }
+              }
+
             />
           </div>
 
@@ -589,7 +605,17 @@ function Search() {
           />
 
           <div className="filter-actions">
-            <button type="button" onClick={() => applySearch()}>Search</button>
+            <button
+              type="button"
+              onClick={() => 
+                {
+                applySearch()
+                setFiltersOpen(false)   
+                }}
+            >
+              Search
+            </button>
+
             <button type="button" className="secondary" onClick={clearAllFilters}>Reset</button>
           </div>
         </aside>
@@ -606,6 +632,7 @@ function Search() {
                   <img
                     src={image.url}
                     alt={image.name}
+                    loading="lazy"   
                   />
                 </button>
               </li>
@@ -626,12 +653,22 @@ function Search() {
 
 <dialog ref={dialog} onClick={() => dialog.current.close()}>
         {big && (
-          <div className="modal-content" onClick={(e) => e.stopPropagation()}>
-            {big.original_url && (
-              <a className="download" href={big.original_url} download>
-                Download Original 4K
-              </a>
-            )}
+            <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-top">
+              {big.original_url && (
+                <a className="download" href={big.original_url} download>
+                  Download Original 4K
+                </a>
+              )}
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => dialog.current.close()}
+              >
+                Close
+              </button>
+            </div>
+
 
             <div className={`modal-body${user || isAdmin ? ' has-sidebar' : ''}`}>
               {(user || isAdmin) && (

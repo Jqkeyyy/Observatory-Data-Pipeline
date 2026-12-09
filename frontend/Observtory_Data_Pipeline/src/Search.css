@@ -73,6 +73,11 @@
   }
 }
 
+.filter-toggle 
+{
+  display: none;
+}
+
 .filter-group {
   display: flex;
   flex-direction: column;
@@ -100,7 +105,8 @@
   color: var(--text-h);
 }
 
-.sidebar-tag-scroll {
+.sidebar-tag-scroll 
+{
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: 6px;
@@ -212,8 +218,10 @@
   cursor: pointer;
 }
 
-.pager {
+.pager 
+{
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
   gap: 6px;
   padding: 12px 0;
@@ -437,14 +445,17 @@ dialog {
   }
 }
 
-@media (max-width: 820px) {
-  dialog .modal-body {
-    grid-template-columns: 1fr;
-  }
+dialog .modal-top 
+{
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
 
-  dialog img {
-    height: min(65svh, 640px);
-  }
+dialog .modal-top .download
+{
+  align-self: center;
 }
 
 .tag-chip {
@@ -479,33 +490,122 @@ dialog {
   color: #e74c3c;
 }
 
-@media (max-width: 1200px) {
-  .results {
+/*laptops */
+@media (max-width: 1200px) 
+{
+  .results 
+  {
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
-@media (max-width: 820px) {
-  .archive-layout {
+/*tablets or phones */
+@media (max-width: 820px) 
+{
+ 
+  /* --- page layout (from your old 820 blocks) --- */
+  .archive-layout 
+  {
     grid-template-columns: 1fr;
   }
-
-  .controls {
+ 
+  .controls 
+  {
     position: static;
   }
 
-  .results {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .filter-toggle 
+  {
+    display: block;
   }
-}
+ 
+  .controls.is-collapsed > *:not(.filter-toggle) {
+    display: none;
+  }
+ 
+  .controls input,
+  .controls select,
+  .controls button,
+  .controls input[type='search'],
+  .controls input[type='date'],
+  .controls input[type='text'] {
+    height: 44px;
+    font-size: 16px;
+  }
+ 
+  .controls button.link-button {
+    height: auto;
+    padding: 6px 10px;
+    font-size: 13px;
+  }
+ 
+  .sidebar-tag-scroll {
+    max-height: 180px !important;
+  }
+ 
+  .sidebar-tag-item {
+    padding: 8px 6px;
+  }
+ 
 
-@media (max-width: 820px) {
+  .results {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    padding: 8px;
+    gap: 8px;
+  }
+ 
+  dialog {
+    padding: 8px;
+    max-width: calc(100vw - 16px);
+    max-height: calc(100svh - 16px);
+  }
+ 
   dialog .modal-body,
   dialog .modal-body.has-sidebar {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);   
   }
 
+  dialog .modal-viewer {
+    order: -1;
+  }
+ 
   dialog img {
-    height: min(65svh, 640px);
+    height: min(60svh, 640px);     
+  }
+ 
+  dialog input,
+  dialog select,
+  dialog button {
+    height: 44px;
+    font-size: 16px;
+  }
+ 
+  .tag-chip .tag-remove {
+    padding: 4px 8px;
+    font-size: 18px;
+  }
+}
+ 
+ 
+/*small phones */
+@media (max-width: 520px) {
+  .results {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-width: 2px;
+  }
+ 
+  .pager button {
+    min-width: 40px;
+    padding: 0 8px;
+  }
+ 
+  dialog img {
+    height: min(50svh, 420px);
+  }
+ 
+  dialog .download {
+    flex: 1;     
+    text-align: center;
+    padding: 10px 12px;
   }
 }
