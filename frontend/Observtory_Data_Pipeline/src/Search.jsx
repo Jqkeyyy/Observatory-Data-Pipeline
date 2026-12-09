@@ -623,10 +623,11 @@ function Search() {
               )}
               <button
                 type="button"
-                className="secondary"
+                className="secondary modal-close"
+                aria-label="Close"
                 onClick={() => dialog.current.close()}
               >
-                Close
+                ×
               </button>
             </div>
 
