@@ -1,4 +1,5 @@
-.navbar {
+.navbar 
+{
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -10,7 +11,8 @@
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
 
-.nav-logo {
+.nav-logo 
+{
   display: flex;
   align-items: center;
   gap: 10px;
@@ -20,19 +22,22 @@
   text-decoration: none;
 }
 
-.nav-logo-img {
+.nav-logo-img 
+{
   height: 45px;
   width: auto;
   padding-right: 15px;
 }
 
-.nav-links {
+.nav-links 
+{
   display: flex;
   align-items: center;
   gap: 24px;
 }
 
-.nav-links a {
+.nav-links a 
+{
   color: white;
   text-decoration: none;
   font-weight: 500;
@@ -40,17 +45,63 @@
 }
 
 .nav-links a:hover,
-.nav-links a:focus-visible {
+.nav-links a:focus-visible 
+{
   transform: scale(1.06);
   color: var(--accent);
 }
 
-@media (max-width: 720px) {
-  .navbar {
-    padding: 16px 20px;
+@media (max-width: 720px) 
+{
+  .navbar 
+  {
+    padding: 12px 16px;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 8px;
   }
 
-  .nav-links {
-    gap: 14px;
+  .nav-logo 
+  {
+    font-size: 1.15rem;
+  }
+
+  .nav-logo-img 
+  {
+    height: 36px;
+    padding-right: 6px;
+  }
+
+  .nav-links 
+  {
+    width: 100%;
+    justify-content: center;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    font-size: 0.95rem;
+  }
+
+  .nav-links > * 
+  {
+    white-space: nowrap;
+  }
+
+  .nav-links a 
+  {
+    padding: 8px 4px;
+  }
+}
+
+@media (max-width: 400px) 
+{
+  .nav-logo 
+  {
+    font-size: 1rem;
+  }
+
+  .nav-links 
+  {
+    gap: 4px 12px;
+    font-size: 0.9rem;
   }
 }
