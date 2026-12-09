@@ -8,6 +8,7 @@
   border: 2px solid transparent;
   transition: border-color 0.3s;
   margin-bottom: 24px;
+  min-height: 44px;   
 
   &:hover 
   {
@@ -27,6 +28,7 @@
     height: 28px;
     transform: perspective(2000px) rotateZ(300deg) rotateX(44deg) rotateY(39deg)
       scale(1.4);
+    max-width: 100%;    
   }
 
 
@@ -35,31 +37,22 @@
   display: flex;
   flex-direction: column;
   place-content: center;
-  /*gap: 25px;
-  place-content: center;
-  place-items: center;
-  flex-grow: 1;
-  */
   align-items: center;
   gap:20px;
   padding-top: 30px;
   position: relative;
   z-index: 1;
   flex-grow: 1;
-
-
-  @media (max-width: 1024px) 
-  {
-    padding: 32px 20px 24px;
-    gap: 18px;
-  }
+  box-sizing: border-box;    
+  width: 100%; 
 }
 
 
 #searchButton 
 {
-  margin-top: 300px;
+  margin-top: clamp(80px, 20vh, 300px);
   width: 300px;
+  max-width: 90%;   
   align-self: center;
   font-size: 1.25rem;
   padding: .75rem 1.75rem;
@@ -81,11 +74,15 @@
 #spacer 
 {
   height: 88px;
-  /*border-top: 1px solid var(--border);*/
-  @media (max-width: 1024px) 
-  {
-    height: 48px;
-  }
+}
+
+h1
+{
+  line-height: 1.2;
+  font-size: clamp(2rem, 8vw, 3.5rem);  /* shrinks on phones, caps on desktop */
+  margin: 0 0 12px;
+  padding: 0 8px;
+  overflow-wrap: break-word;
 }
 
 .carousel-section
@@ -97,7 +94,9 @@
   position: relative;
   overflow: hidden;
   flex-grow: 1;
+  min-height: 220px;   
 }
+
 .carousel
 {
   display: flex;
@@ -130,4 +129,84 @@
 {
   from{translate: 0;}
   to{translate: -100%}
+}
+
+@media (max-width: 1024px)
+{
+  #center
+  {
+    padding: 32px 20px 24px;     /* from your old nested rule */
+    gap: 18px;                   /* from your old nested rule */
+  }
+ 
+  #spacer
+  {
+    height: 48px;                /* from your old nested rule */
+  }
+ 
+  .framework
+  {
+    transform: perspective(2000px) rotateZ(300deg) rotateX(44deg) rotateY(39deg)
+      scale(1.1);                /* NEW: smaller than 1.4 */
+  }
+}
+ 
+/* phones media */
+/* I moved all the media stuff down here since that's the typical standard */
+@media (max-width: 600px)
+{
+  #center
+  {
+    padding: 24px 16px 20px;
+    gap: 14px;
+  }
+ 
+  .framework
+  {
+    transform: perspective(2000px) rotateZ(300deg) rotateX(44deg) rotateY(39deg)
+      scale(0.8);
+  }
+ 
+  #searchButton
+  {
+    width: 100%;
+    max-width: 320px;
+    font-size: 1.1rem;
+    padding: .75rem 1.25rem;
+    margin-top: 60px;
+  }
+ 
+  #searchButton:hover
+  {
+    transform: none;             
+  }
+ 
+  #spacer
+  {
+    height: 32px;
+  }
+ 
+  .carousel-section
+  {
+    min-height: 160px;
+  }
+ 
+  .carousel-move
+  {
+    animation-duration: 50s;    
+  }
+}
+ 
+/* This is for devices that have reduced motion enabled */
+@media (prefers-reduced-motion: reduce)
+{
+  .carousel-move
+  {
+    animation: none;
+  }
+ 
+  #searchButton
+  {
+    transition: none;
+  }
 }
