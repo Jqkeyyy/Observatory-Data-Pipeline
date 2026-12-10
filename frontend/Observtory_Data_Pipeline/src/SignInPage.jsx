@@ -1,6 +1,7 @@
 import "./SignInPage.css"
 import { Navbar } from './components'
 import { googleSignInUrl, useCurrentUser } from "./auth.js"
+import { Footer } from './components'
 
 // What to show when the backend sends someone back with ?login_error=
 const loginErrors = {
@@ -63,6 +64,7 @@ function SignInPage() {
 
         </div>
       </div>
+      <Footer />
     </>
   )
 }

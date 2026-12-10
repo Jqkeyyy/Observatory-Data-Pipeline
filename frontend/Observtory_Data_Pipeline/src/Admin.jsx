@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import './Admin.css'
 import { useCurrentUser } from './auth.js'
-import { Navbar, ScheduleSession } from './components'
+import { Footer, Navbar, ScheduleSession } from './components'
 
 // Which job statuses show under each queue tab
 const queueTabs = {
@@ -28,7 +28,14 @@ function Admin() {
 
   // Hiding the page is just so people don't see controls they can't use.
   // The real protection is the backend: /api/users only answers admins.
-  if (!me) return <Navbar /> // still checking, or on the way to the sign-in page
+  if (!me) {
+    return (
+      <>
+        <Navbar />
+        <Footer />
+      </>
+    )
+  }
 
   if (me.role !== 'admin') {
     return (
@@ -42,6 +49,7 @@ function Admin() {
           </p>
           <a className="admin-link" href="/">Back to home</a>
         </main>
+        <Footer />
       </>
     )
   }
@@ -78,6 +86,7 @@ function Admin() {
         onClose={() => setIsModalOpen(false)}
         onSuccess={setSuccessMsg}
       />
+      <Footer />
     </>
   )
 }

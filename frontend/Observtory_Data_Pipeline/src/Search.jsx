@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Navbar } from './components'
 import './Search.css'
+import { Footer } from './components'
 
 const RAW_TAG_CHOICES = [
   'Featured',
@@ -725,6 +726,7 @@ function Search() {
           </div>
         )}
       </dialog>
+      <Footer />
     </>
   )
 }

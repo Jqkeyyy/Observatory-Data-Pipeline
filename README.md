@@ -51,3 +51,35 @@ If something isn't working:
 1. Open your browser's developer tools (Right-click anywhere on the page and click **Inspect**).
 2. Go to the **Network** tab at the top.
 3. Take a screenshot of the failing requests and share it in Discord for debugging help.
+
+## License
+
+Copyright (C) 2026 University of Wisconsin Whitewater.
+
+This project is licensed under [GPL-3.0-only](Licenses/LICENSE). See the [LICENSE](Licenses/LICENSE) file for the full license text.
+
+### Updating third-party notices
+
+When dependencies change, regenerate the frontend and backend notices from their respective project environments.
+
+Run the frontend command from the repository root in PowerShell:
+
+```powershell
+cd frontend\Observtory_Data_Pipeline
+npx --yes license-checker --production --start . --out ..\..\Licenses\THIRD-PARTY-FRONTEND-NOTICES.txt
+```
+
+For the backend, run these commands from the repository root in Command Prompt:
+
+```bat
+cd backend
+if not exist venv\Scripts\activate.bat python -m venv venv
+venv\Scripts\activate.bat
+python -m pip install -r requirements.txt
+python -m pip install pip-licenses
+pip-licenses --with-authors --with-license-file --output-file=..\Licenses\THIRD-PARTY-BACKEND-NOTICES.txt
+deactivate
+```
+
+
+
