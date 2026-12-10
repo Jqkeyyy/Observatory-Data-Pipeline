@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { Navbar } from './components'
-import './Search.css'
-import { Footer } from './components'
+import { Footer, Navbar } from '../components'
+import './SearchPage.css'
 
 const RAW_TAG_CHOICES = [
   'Featured',
@@ -525,7 +524,7 @@ function Search() {
                 if (e.key === 'Enter') 
                   {
                   applySearch()
-                  setFiltersOpen(false)    // ADDED
+                  setFiltersOpen(false)
                   }
                 }
               }

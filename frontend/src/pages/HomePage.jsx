@@ -1,5 +1,5 @@
-import './App.css'
-import { Footer, Navbar } from './components'
+import './HomePage.css'
+import { Footer, Navbar } from '../components'
 import { useEffect, useState } from 'react'
 
 function normalizeTag(value) {

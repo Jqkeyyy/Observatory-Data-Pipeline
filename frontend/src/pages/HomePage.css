@@ -135,24 +135,22 @@ h1
 {
   #center
   {
-    padding: 32px 20px 24px;     /* from your old nested rule */
-    gap: 18px;                   /* from your old nested rule */
+    padding: 32px 20px 24px;
+    gap: 18px;
   }
  
   #spacer
   {
-    height: 48px;                /* from your old nested rule */
+    height: 48px;
   }
  
   .framework
   {
     transform: perspective(2000px) rotateZ(300deg) rotateX(44deg) rotateY(39deg)
-      scale(1.1);                /* NEW: smaller than 1.4 */
+      scale(1.1);
   }
 }
  
-/* phones media */
-/* I moved all the media stuff down here since that's the typical standard */
 @media (max-width: 600px)
 {
   #center

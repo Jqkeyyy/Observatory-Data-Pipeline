@@ -1,7 +1,6 @@
-import "./SignInPage.css"
-import { Navbar } from './components'
-import { googleSignInUrl, useCurrentUser } from "./auth.js"
-import { Footer } from './components'
+import './SignInPage.css'
+import { Footer, Navbar } from '../components'
+import { googleSignInUrl, useCurrentUser } from '../auth.js'
 
 // What to show when the backend sends someone back with ?login_error=
 const loginErrors = {

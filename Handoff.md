@@ -18,7 +18,7 @@ A Raspberry Pi at the observatory takes pictures on a schedule that faculty set 
 | API | Python 3.11 Flask app, run with gunicorn (`backend/`) |
 | Database | PostgreSQL 17 |
 | Pictures | Stored on the server disk in `backend/data/` |
-| Website | React app built into static files and served by nginx (`frontend/Observtory_Data_Pipeline/`) |
+| Website | React app built into static files and served by nginx (`frontend/`) |
 | Sign-in | Google sign-in |
 
 ## What we need from IT
@@ -87,7 +87,7 @@ The 900-second timeout is there because the Pi's nightly uploads are large and c
 ### 4. Build the website
 
 ```bash
-cd /opt/observatory/frontend/Observtory_Data_Pipeline
+cd /opt/observatory/frontend
 npm ci
 npm run build
 
@@ -110,7 +110,7 @@ server {
     ssl_certificate     /path/to/cert.pem;
     ssl_certificate_key /path/to/key.pem;
  
-    root /opt/observatory/frontend/Observtory_Data_Pipeline/dist;
+    root /opt/observatory/frontend/dist;
     index index.html;
  
     location /api/ {

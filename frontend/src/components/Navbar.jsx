@@ -1,5 +1,5 @@
 import logoImg from '../assets/observlogo.png'
-import AuthLinks from '../AuthLinks.jsx'
+import AuthLinks from './AuthLinks.jsx'
 import './Navbar.css'
 
 function Navbar() {

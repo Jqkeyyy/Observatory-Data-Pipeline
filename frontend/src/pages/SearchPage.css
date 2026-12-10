@@ -513,7 +513,6 @@ dialog .modal-top .modal-close
 @media (max-width: 820px) 
 {
  
-  /* --- page layout (from your old 820 blocks) --- */
   .archive-layout 
   {
     grid-template-columns: 1fr;
