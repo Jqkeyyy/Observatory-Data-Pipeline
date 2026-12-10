@@ -65,8 +65,8 @@ When dependencies change, regenerate the frontend and backend notices from their
 Run the frontend command from the repository root in PowerShell:
 
 ```powershell
-cd frontend\Observtory_Data_Pipeline
-npx --yes license-checker --production --start . --out ..\..\Licenses\THIRD-PARTY-FRONTEND-NOTICES.txt
+cd frontend
+npx --yes license-checker --production --start . --out ..\Licenses\THIRD-PARTY-FRONTEND-NOTICES.txt
 ```
 
 For the backend, run these commands from the repository root in Command Prompt:

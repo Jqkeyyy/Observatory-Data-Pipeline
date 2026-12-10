@@ -1,4 +1,4 @@
-import { signOut, useCurrentUser } from './auth.js'
+import { signOut, useCurrentUser } from '../auth.js'
 
 // Goes inside <div className="nav-links">. Shows "Sign In" when signed out,
 // or the person's name, an Admin link (admins only) and "Sign Out" when signed in.

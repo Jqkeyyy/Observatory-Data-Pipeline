@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
-import './Admin.css'
-import { useCurrentUser } from './auth.js'
-import { Footer, Navbar, ScheduleSession } from './components'
+import './AdminPage.css'
+import { useCurrentUser } from '../auth.js'
+import { Footer, Navbar, ScheduleSession } from '../components'
 
 // Which job statuses show under each queue tab
 const queueTabs = {

@@ -8,7 +8,7 @@ from pathlib import Path
 # Dir paths
 BACKEND_DIR = Path("backend")
 DB_DIR = BACKEND_DIR / "db"
-FRONTEND_DIR = Path("frontend/Observtory_Data_Pipeline")
+FRONTEND_DIR = Path("frontend")
 VENV_DIR = BACKEND_DIR / "venv"
 
 if os.name == 'nt':  # Windows
