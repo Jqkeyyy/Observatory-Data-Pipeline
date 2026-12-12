@@ -11,7 +11,7 @@ function AuthLinks() {
   if (user === null) {
     if (isSignInPage) return null
 
-    // Come back to this page after signing in (unless we're already on the sign-in page)
+    // Come back to this page after signing in.
     const here = location.pathname + location.search
     const href = `/signin.html?next=${encodeURIComponent(here)}`
     return <a id="signIn" href={href}>Sign In</a>
