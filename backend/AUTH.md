@@ -52,6 +52,26 @@ OAUTH_REDIRECT_URI
 SESSION_COOKIE_SECURE=1
     Only once the site uses https.
 
+RATELIMIT_STORAGE_URI
+    Optional shared rate-limit storage URI. Defaults to memory://, which is suitable for local
+    single-process development but resets on restart and is not shared across workers. For
+    multi-worker or multi-instance AWS deployments, configure a shared Redis URI (use rediss://
+    when TLS is required). A single local backend process can use the default.
+
+
+Rate limiting
+-------------
+
+Every route has a default limit of 300 requests per minute, with an additional
+30,000-request-per-hour limit across the app, keyed by signed-in user or otherwise by remote IP.
+Sign-in and OAuth callbacks are limited to 20 requests per minute per IP. Student/admin uploads
+are limited to 20 per hour per user, Pi uploads to 60 per hour per IP, and image edits, moderation,
+user changes, and session scheduling/cancellation have stricter per-user limits.
+
+Rate-limited requests return HTTP 429 with a JSON error and retry headers. If the backend is
+behind a reverse proxy, configure trusted proxy handling before relying on forwarded client IPs;
+do not trust arbitrary X-Forwarded-For headers.
+
 
 Who can do what
 ---------------

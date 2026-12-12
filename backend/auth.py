@@ -31,6 +31,7 @@ from sqlalchemy.exc import IntegrityError
 
 from db.models import User
 from db.session import SessionLocal
+from rate_limits import limiter, remote_rate_limit_key
 
 ROLES = {"user", "student", "admin"}
 CONTRIBUTOR_ROLES = {"student", "admin"}
@@ -181,6 +182,7 @@ def _login_failed(reason):
 
 
 @bp.get("/api/auth/login")
+@limiter.limit("20 per minute", key_func=remote_rate_limit_key)
 def login():
     """Link here to sign in. Optional ?next=/admin.html to land somewhere other than the home page."""
     if oauth.create_client("google") is None:
@@ -191,6 +193,7 @@ def login():
 
 
 @bp.get("/api/auth/callback")
+@limiter.limit("20 per minute", key_func=remote_rate_limit_key)
 def callback():
     """Google sends the browser here after sign-in. Not called by the frontend directly."""
     if oauth.create_client("google") is None:
@@ -272,6 +275,7 @@ def list_users():
 
 
 @bp.patch("/api/users/<int:user_id>")
+@limiter.limit("60 per hour")
 @admin_required
 def update_user(user_id):
     """Change someone's role to "user", "student", or "admin"."""
@@ -291,6 +295,7 @@ def update_user(user_id):
 
 
 @bp.delete("/api/users/<int:user_id>")
+@limiter.limit("60 per hour")
 @admin_required
 def delete_user(user_id):
     """Removes the account and signs them out. They can sign in again later as a normal user.

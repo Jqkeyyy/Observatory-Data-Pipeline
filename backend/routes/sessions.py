@@ -30,6 +30,7 @@ from werkzeug.utils import secure_filename
 from auth import admin_required, contributor_required, is_admin, pi_required
 from db.models import Image, ObservingSession, PENDING_REVIEW_TAG, SessionJob
 from db.session import SessionLocal
+from rate_limits import limiter, remote_rate_limit_key
 from storage import DATA_DIR, THUMBNAILS_DIR, TZ, night_of, save_thumbnail, session_zip
 
 sessions_bp = Blueprint("sessions", __name__, url_prefix="/api/sessions/jobs")
@@ -64,6 +65,7 @@ def job_window(job):
 
 
 @sessions_bp.post("")
+@limiter.limit("60 per hour")
 @admin_required
 def create_session_job():
     """Create a capture job (admins only), refusing ones that overlap another job.
@@ -408,6 +410,7 @@ def acknowledge_job(job_id):
 
 
 @sessions_bp.delete("/<int:job_id>")
+@limiter.limit("60 per hour")
 @admin_required
 def delete_session_job(job_id):
     """Delete a specific session job by its ID."""
@@ -590,6 +593,7 @@ def store_pictures_by_night(pictures, *, source_name, initial_tags=None):
 
 
 @sessions_bp.post("/upload")
+@limiter.limit("60 per hour", key_func=remote_rate_limit_key)
 @pi_required
 def upload_observing_session():
     """
@@ -647,6 +651,7 @@ def upload_observing_session():
 
 
 @sessions_bp.post("/admin-upload")
+@limiter.limit("20 per hour")
 @contributor_required
 def upload_admin_images():
     """Students submit JPGs for review; admins may upload published JPGs directly."""

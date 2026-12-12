@@ -23,6 +23,7 @@ from sqlalchemy.orm import joinedload
 from auth import admin_required, contributor_required, is_admin
 from db.models import Image, ObservingSession, PENDING_REVIEW_TAG, Target
 from db.session import SessionLocal
+from rate_limits import limiter
 from storage import THUMBNAILS_DIR, session_zip
 
 images_bp = Blueprint("images", __name__)
@@ -198,6 +199,7 @@ def get_image_original(image_id):
 
 
 @images_bp.route("/api/images/<int:image_id>", methods=["PATCH", "PUT"])
+@limiter.limit("120 per hour")
 @contributor_required
 def update_image(image_id):
     """Change an image's details. Send only what you want to change, e.g. {"tags": ["moon", "clouds"]}.
@@ -248,6 +250,7 @@ def update_image(image_id):
 
 
 @images_bp.patch("/api/images/bulk")
+@limiter.limit("60 per hour")
 @contributor_required
 def bulk_add_image_tags():
     """Add tags to several published images at once (students and admins)."""
@@ -279,6 +282,7 @@ def bulk_add_image_tags():
 
 
 @images_bp.post("/api/images/bulk/approve")
+@limiter.limit("60 per hour")
 @admin_required
 def bulk_approve_images():
     """Publish a batch of images submitted for admin review."""
@@ -301,6 +305,7 @@ def bulk_approve_images():
 
 
 @images_bp.delete("/api/images/bulk")
+@limiter.limit("60 per hour")
 @admin_required
 def bulk_delete_images():
     """Take several images out of the archive at once (admins only)."""
@@ -329,6 +334,7 @@ def bulk_delete_images():
 
 
 @images_bp.delete("/api/images/<int:image_id>")
+@limiter.limit("60 per hour")
 @admin_required
 def delete_image(image_id):
     """Take an image out of the archive (admins only): deletes its database row and its thumbnail.
