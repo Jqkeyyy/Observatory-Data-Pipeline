@@ -72,6 +72,7 @@ Admins (professors):
 - Cancel capture sessions
 - Make someone an admin or a normal user, and delete accounts
 - Check the PostgreSQL database size
+- Upload ZIP archives containing JPG/JPEG images or individual JPG/JPEG images; previews are generated automatically, and images below 960x540-equivalent resolution trigger a non-blocking warning
 
 The Pi:
 - Gets its jobs and uploads pictures using PI_API_KEY, not Google sign-in

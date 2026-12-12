@@ -486,6 +486,128 @@ def test_upload_images(
             assert image.file_path.split("/")[-1] in zf.namelist()
 
 
+def test_admin_upload_requires_admin(client, users):
+    endpoint = f"{URL}/admin-upload"
+    assert client.post(endpoint).status_code == 401
+
+    sign_in(client, users["student"])
+    assert client.post(endpoint).status_code == 403
+
+
+def test_admin_can_upload_zip_and_generate_thumbnail(client, users, upload_storage, capture_time):
+    sign_in(client, users["admin"])
+    response = client.post(
+        f"{URL}/admin-upload",
+        data={"archive": (make_archive(capture_time), "images.zip")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 201, response.get_json()
+    body = response.get_json()
+    assert body["images_added"] == 1
+    assert body["low_resolution_images"] == [
+        "frame_" + str(int(capture_time.timestamp())) + "_001.jpg"
+    ]
+    assert body["sessions"][0]["night_of"] == storage.night_of(capture_time).isoformat()
+
+    session_dir, thumbnail_dir = upload_storage
+    with SessionLocal() as db:
+        image = db.query(Image).filter_by(session_id=body["sessions"][0]["session_id"]).one()
+        assert image.meta["source"] == "admin-upload"
+        assert image.preview_path and (thumbnail_dir / image.preview_path).exists()
+        with zipfile.ZipFile(session_dir / f"session_{image.session_id}.zip") as archive:
+            assert image.file_path.split("/")[-1] in archive.namelist()
+
+
+def test_admin_upload_rejects_non_jpeg_images(client, users, capture_time):
+    sign_in(client, users["admin"])
+    png_data = io.BytesIO()
+    PILImage.new("RGB", (32, 18)).save(png_data, "PNG")
+
+    response = client.post(
+        f"{URL}/admin-upload",
+        data={
+            "images": (io.BytesIO(png_data.getvalue()), "image.png"),
+            "fallback_captured_at": capture_time.isoformat(),
+        },
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 400
+    assert "JPG/JPEG" in response.get_json()["error"]
+
+    disguised_png = client.post(
+        f"{URL}/admin-upload",
+        data={
+            "images": (io.BytesIO(png_data.getvalue()), "image.jpg"),
+            "fallback_captured_at": capture_time.isoformat(),
+        },
+        content_type="multipart/form-data",
+    )
+    assert disguised_png.status_code == 400
+    assert "JPG/JPEG" in disguised_png.get_json()["error"]
+
+
+def test_admin_zip_rejects_png_images(client, users, capture_time):
+    sign_in(client, users["admin"])
+    png_data = io.BytesIO()
+    PILImage.new("RGB", (32, 18)).save(png_data, "PNG")
+    archive_data = io.BytesIO()
+    with zipfile.ZipFile(archive_data, "w") as archive:
+        archive.writestr("image.png", png_data.getvalue())
+
+    response = client.post(
+        f"{URL}/admin-upload",
+        data={"archive": (io.BytesIO(archive_data.getvalue()), "images.zip")},
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 400
+    assert "only contain JPG/JPEG" in response.get_json()["error"]
+
+
+def test_admin_image_upload_requires_fallback_without_exif(client, users, upload_storage, capture_time):
+    sign_in(client, users["admin"])
+    image_data = io.BytesIO()
+    PILImage.new("RGB", (32, 18)).save(image_data, "JPEG")
+
+    missing_fallback = client.post(
+        f"{URL}/admin-upload",
+        data={"images": (io.BytesIO(image_data.getvalue()), "individual.jpg")},
+        content_type="multipart/form-data",
+    )
+    assert missing_fallback.status_code == 400
+    assert "fallback date and time" in missing_fallback.get_json()["error"]
+
+    response = client.post(
+        f"{URL}/admin-upload",
+        data={
+            "images": (io.BytesIO(image_data.getvalue()), "individual.jpg"),
+            "fallback_captured_at": capture_time.isoformat(),
+        },
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 201, response.get_json()
+    assert response.get_json()["images_added"] == 1
+    assert response.get_json()["low_resolution_images"] == ["individual.jpg"]
+
+
+def test_admin_image_upload_uses_exif_capture_time(client, users, upload_storage, capture_time):
+    sign_in(client, users["admin"])
+    image_data = io.BytesIO()
+    exif = PILImage.Exif()
+    exif[36867] = capture_time.astimezone(storage.TZ).strftime("%Y:%m:%d %H:%M:%S")
+    PILImage.new("RGB", (32, 18)).save(image_data, "JPEG", exif=exif)
+
+    response = client.post(
+        f"{URL}/admin-upload",
+        data={"images": (io.BytesIO(image_data.getvalue()), "exif-image.jpg")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 201, response.get_json()
+    assert response.get_json()["images_added"] == 1
+    assert response.get_json()["sessions"][0]["night_of"] == storage.night_of(capture_time).isoformat()
+
+
 def test_admin_can_download_session_archive(client, job, upload_storage, capture_time):
     response = client.post(
         f"{URL}/upload",

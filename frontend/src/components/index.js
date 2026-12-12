@@ -1,3 +1,4 @@
+export { default as ArchiveUpload } from './admin/ArchiveUpload'
 export { default as DatabaseStorage } from './admin/DatabaseStorage'
 export { default as JobQueue } from './admin/JobQueue'
 export { default as ScheduleSession } from './admin/ScheduelSession'

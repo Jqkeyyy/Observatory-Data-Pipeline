@@ -5,6 +5,7 @@ polling for work, reporting status, and uploading the finished pictures.
     Signed in:   GET    /api/sessions/jobs?status=pending
     Admins:      POST   /api/sessions/jobs
                  DELETE /api/sessions/jobs/<id>
+                 POST   /api/sessions/jobs/admin-upload
     Pi only:     GET    /api/sessions/jobs/next-pending   (needs the PI_API_KEY, see auth.pi_required)
                  POST   /api/sessions/jobs/<id>/ack
                  POST   /api/sessions/jobs/upload
@@ -21,6 +22,7 @@ from flask import Blueprint, abort, jsonify, request, send_file
 from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 from sqlalchemy import func, or_, select, text
+from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
 from auth import admin_required, login_required, pi_required
@@ -36,6 +38,8 @@ DEFAULT_INTERVAL_S = 60  # used when the admin doesn't pick an interval
 STATUSES = ("pending", "running", "completed", "error")
 ACTIVE_STATUSES = ("pending", "running")
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
+JPEG_EXTENSIONS = (".jpg", ".jpeg")
+MIN_PREVIEW_PIXELS = 960 * 540
 FRAME_NAME = re.compile(r"frame_(\d{9,})_")  # the Pi names pictures frame_<unix time>_<n>.jpg
 
 
@@ -347,6 +351,154 @@ def pixel_size(data):
         return None, None
 
 
+def validate_uploaded_image(name, data, allowed_extensions=IMAGE_EXTENSIONS):
+    jpeg_only = allowed_extensions == JPEG_EXTENSIONS
+    allowed_formats = ("JPEG",) if jpeg_only else ("JPEG", "PNG")
+    format_message = "a JPG/JPEG image" if jpeg_only else "a JPEG or PNG image"
+    if Path(name).suffix.lower() not in allowed_extensions:
+        abort(400, f"{name} must be {format_message}")
+    try:
+        with PILImage.open(io.BytesIO(data)) as image:
+            if image.format not in allowed_formats:
+                abort(400, f"{name} must be {format_message}")
+            image.verify()
+    except (UnidentifiedImageError, OSError, ValueError):
+        abort(400, f"{name} is not a readable image")
+
+
+def image_capture_time(upload):
+    try:
+        upload.stream.seek(0)
+        with PILImage.open(upload.stream) as image:
+            exif = image.getexif()
+            raw_time = exif.get(36867) or exif.get(36868) or exif.get(306)
+            raw_offset = exif.get(36881) or exif.get(36882) or exif.get(36880)
+    except (UnidentifiedImageError, OSError, ValueError):
+        return None
+    finally:
+        upload.stream.seek(0)
+
+    if not raw_time:
+        return None
+    try:
+        captured = datetime.strptime(str(raw_time).strip(), "%Y:%m:%d %H:%M:%S")
+        offset = datetime.strptime(str(raw_offset), "%z").tzinfo if raw_offset else TZ
+    except ValueError:
+        return None
+    return captured.replace(tzinfo=offset)
+
+
+def pictures_from_archive(source, allowed_extensions=IMAGE_EXTENSIONS):
+    pictures = []
+    for info in source.infolist():
+        if info.is_dir() or Path(info.filename).suffix.lower() not in allowed_extensions:
+            continue
+        name = secure_filename(Path(info.filename).name)
+        if not name:
+            abort(400, "The archive contains an image with an invalid filename")
+        pictures.append((name, captured_time(info), lambda info=info: source.read(info)))
+    return sorted(pictures, key=lambda picture: picture[1])
+
+
+def store_night_pictures(pictures, *, source_name, job_id=None, thumbnails=None, validate=False):
+    pictures = sorted(pictures, key=lambda picture: picture[1])
+    first, last = pictures[0][1], pictures[-1][1]
+    night = night_of(first)
+    thumbnails = thumbnails or {}
+
+    with SessionLocal() as db:
+        db.execute(text("SELECT pg_advisory_xact_lock(hashtext('session_upload'))"))
+
+        observing_session = db.scalar(select(ObservingSession).where(ObservingSession.night_of == night))
+        if not observing_session:
+            observing_session = ObservingSession(night_of=night)
+            db.add(observing_session)
+            db.flush()
+        observing_session.started_at = min(filter(None, [observing_session.started_at, first]))
+        observing_session.ended_at = max(filter(None, [observing_session.ended_at, last]))
+
+        archive = session_zip(observing_session.id)
+        added = 0
+        low_resolution_images = []
+        with zipfile.ZipFile(archive, "a", zipfile.ZIP_DEFLATED) as night_zip:
+            in_zip = set(night_zip.namelist())
+            for original_name, captured, read_data in pictures:
+                name = secure_filename(Path(original_name).name)
+                if not name:
+                    abort(400, "An image has an invalid filename")
+
+                file_path = f"sessions/{archive.name}/{name}"
+                if db.scalar(select(Image.id).where(Image.file_path == file_path)):
+                    continue
+                if name in in_zip:
+                    stem, suffix = Path(name).stem, Path(name).suffix
+                    suffix_number = 2
+                    while True:
+                        candidate = f"{stem}-{suffix_number}{suffix}"
+                        candidate_path = f"sessions/{archive.name}/{candidate}"
+                        if (
+                            candidate not in in_zip
+                            and db.scalar(select(Image.id).where(Image.file_path == candidate_path)) is None
+                        ):
+                            name = candidate
+                            file_path = candidate_path
+                            break
+                        suffix_number += 1
+
+                data = read_data()
+                if validate:
+                    validate_uploaded_image(name, data)
+                width, height = pixel_size(data)
+                if width and height and width * height < MIN_PREVIEW_PIXELS:
+                    low_resolution_images.append(name)
+                preview_path = thumbnails.get(original_name)
+                if not preview_path:
+                    thumb_name = name
+                    if source_name == "admin-upload":
+                        thumb_name = (
+                            f"session_{observing_session.id}_{Path(name).stem}_"
+                            f"{Path(name).suffix.lstrip('.')}"
+                        )
+                    preview_path = save_thumbnail(thumb_name, data)
+                if validate and not preview_path:
+                    abort(400, f"Could not generate a thumbnail for {name}")
+
+                night_zip.writestr(name, data)
+                in_zip.add(name)
+                metadata = {"source": source_name}
+                if job_id is not None:
+                    metadata["job_id"] = job_id
+                db.add(Image(
+                    session_id=observing_session.id,
+                    file_path=file_path,
+                    preview_path=preview_path,
+                    captured_at=captured,
+                    width=width,
+                    height=height,
+                    file_size_bytes=len(data),
+                    meta=metadata,
+                ))
+                added += 1
+
+        db.commit()
+        return {
+            "session_id": observing_session.id,
+            "night_of": night,
+            "images_added": added,
+            "low_resolution_images": low_resolution_images,
+        }
+
+
+def store_pictures_by_night(pictures, *, source_name):
+    groups = {}
+    for picture in pictures:
+        groups.setdefault(night_of(picture[1]), []).append(picture)
+    return [
+        store_night_pictures(group, source_name=source_name, validate=True)
+        for _, group in sorted(groups.items())
+    ]
+
+
 @sessions_bp.post("/upload")
 @pi_required
 def upload_observing_session():
@@ -375,13 +527,9 @@ def upload_observing_session():
             return jsonify({"error": "archive is not a zip file"}), 400
 
         with source:
-            pictures = [
-                info for info in source.infolist()
-                if not info.is_dir() and info.filename.lower().endswith(IMAGE_EXTENSIONS)
-            ]
+            pictures = pictures_from_archive(source)
             if not pictures:
                 return jsonify({"error": "The zip has no pictures in it"}), 400
-            pictures.sort(key=captured_time)
 
             # Never trust names from the request: secure_filename strips folders and "..",
             # so nothing can be written outside data/.
@@ -392,55 +540,111 @@ def upload_observing_session():
                     thumb.save(THUMBNAILS_DIR / thumb_name)
                     thumbnails[thumb_name.removeprefix("thumb_")] = thumb_name
 
-            with SessionLocal() as db:
-                # One upload at a time, so two never write to the same zip at once
-                db.execute(text("SELECT pg_advisory_xact_lock(hashtext('session_upload'))"))
-
-                first, last = captured_time(pictures[0]), captured_time(pictures[-1])
-                night = night_of(first)
-                observing_session = db.scalar(select(ObservingSession).where(ObservingSession.night_of == night))
-                if not observing_session:
-                    observing_session = ObservingSession(night_of=night)
-                    db.add(observing_session)
-                    db.flush()
-                observing_session.started_at = min(filter(None, [observing_session.started_at, first]))
-                observing_session.ended_at = max(filter(None, [observing_session.ended_at, last]))
-
-                zip_path = session_zip(observing_session.id)
-                added = 0
-                with zipfile.ZipFile(zip_path, "a", zipfile.ZIP_DEFLATED) as night_zip:
-                    in_zip = set(night_zip.namelist())
-                    for info in pictures:
-                        name = secure_filename(Path(info.filename).name)
-                        file_path = f"sessions/{zip_path.name}/{name}"
-                        if db.scalar(select(Image.id).where(Image.file_path == file_path)):
-                            continue  # already uploaded (the Pi retried)
-
-                        data = source.read(info)
-                        if name not in in_zip:
-                            night_zip.writestr(name, data)
-                            in_zip.add(name)
-
-                        width, height = pixel_size(data)
-                        db.add(Image(
-                            session_id=observing_session.id,
-                            file_path=file_path,
-                            preview_path=thumbnails.get(name) or save_thumbnail(name, data),  # Pi didn't send one
-                            captured_at=captured_time(info),
-                            width=width,
-                            height=height,
-                            file_size_bytes=len(data),
-                            meta={"source": "pi", "job_id": job_id},
-                        ))
-                        added += 1
-
-                db.commit()
-                session_id = observing_session.id
+            result = store_night_pictures(
+                pictures,
+                source_name="pi",
+                job_id=job_id,
+                thumbnails=thumbnails,
+            )
 
     return jsonify({
         "status": "success",
-        "session_id": session_id,
-        "night_of": night.isoformat(),
-        "images_added": added,
-        "message": f"Job {job_id}: {added} pictures added to the {night.isoformat()} session.",
+        "session_id": result["session_id"],
+        "night_of": result["night_of"].isoformat(),
+        "images_added": result["images_added"],
+        "message": f"Job {job_id}: {result['images_added']} pictures added to the {result['night_of'].isoformat()} session.",
+    }), 201
+
+
+@sessions_bp.post("/admin-upload")
+@admin_required
+def upload_admin_images():
+    """Admins may upload a ZIP archive containing JPGs or individual JPG files."""
+    archive = request.files.get("archive")
+    image_files = [file for file in request.files.getlist("images") if file.filename]
+    if archive and image_files:
+        return jsonify({"error": "Upload either one ZIP archive or individual images, not both."}), 400
+
+    if archive and archive.filename:
+        if Path(archive.filename).suffix.lower() != ".zip":
+            return jsonify({"error": "The uploaded archive must be a ZIP file."}), 400
+        with tempfile.TemporaryDirectory(dir=DATA_DIR) as tmp:
+            upload_path = Path(tmp) / "admin-upload.zip"
+            archive.save(upload_path)
+            try:
+                source = zipfile.ZipFile(upload_path)
+            except zipfile.BadZipFile:
+                return jsonify({"error": "The uploaded file is not a valid ZIP archive."}), 400
+            with source:
+                contains_png = any(
+                    not info.is_dir() and Path(info.filename).suffix.lower() == ".png"
+                    for info in source.infolist()
+                )
+                if contains_png:
+                    return jsonify({"error": "ZIP archives may only contain JPG/JPEG images."}), 400
+                try:
+                    pictures = pictures_from_archive(source, JPEG_EXTENSIONS)
+                    for name, _, read_data in pictures:
+                        validate_uploaded_image(name, read_data(), JPEG_EXTENSIONS)
+                except (zipfile.BadZipFile, RuntimeError, EOFError):
+                    return jsonify({"error": "The ZIP archive is damaged or unreadable."}), 400
+                except HTTPException as error:
+                    return jsonify({"error": error.description}), error.code
+                if not pictures:
+                    return jsonify({"error": "The ZIP archive contains no JPG/JPEG images."}), 400
+                sessions = store_pictures_by_night(pictures, source_name="admin-upload")
+    elif image_files:
+        fallback_raw = request.form.get("fallback_captured_at", "").strip()
+        try:
+            fallback_time = parse_time(fallback_raw) if fallback_raw else None
+        except (ValueError, TypeError, AttributeError):
+            return jsonify({"error": "Enter a valid fallback date and time."}), 400
+
+        pictures = []
+        for file in image_files:
+            name = secure_filename(file.filename or "")
+            if not name:
+                return jsonify({"error": "An uploaded image has an invalid filename."}), 400
+            if Path(name).suffix.lower() not in JPEG_EXTENSIONS:
+                return jsonify({"error": f"{name} must be a JPG/JPEG image."}), 400
+            captured = image_capture_time(file) or fallback_time
+            if captured is None:
+                return jsonify({
+                    "error": "At least one image has no EXIF capture time. Enter a fallback date and time, then retry."
+                }), 400
+            file.stream.seek(0)
+            try:
+                validate_uploaded_image(name, file.stream.read(), JPEG_EXTENSIONS)
+            except HTTPException as error:
+                return jsonify({"error": error.description}), error.code
+            file.stream.seek(0)
+            pictures.append((name, captured, lambda file=file: file.stream.read()))
+        sessions = store_pictures_by_night(pictures, source_name="admin-upload")
+    else:
+        return jsonify({"error": "Choose one ZIP archive or at least one JPG/JPEG image."}), 400
+
+    total_added = sum(session["images_added"] for session in sessions)
+    session_count = len(sessions)
+    low_resolution_images = [
+        name
+        for session in sessions
+        for name in session["low_resolution_images"]
+    ]
+    message = (
+        f"Uploaded {total_added} image{'' if total_added == 1 else 's'} "
+        f"across {session_count} observing session{'' if session_count == 1 else 's'}."
+    )
+    return jsonify({
+        "status": "success",
+        "images_added": total_added,
+        "low_resolution_images": low_resolution_images,
+        "sessions": [
+            {
+                "session_id": session["session_id"],
+                "night_of": session["night_of"].isoformat(),
+                "images_added": session["images_added"],
+            }
+            for session in sessions
+        ],
+        "message": message,
     }), 201

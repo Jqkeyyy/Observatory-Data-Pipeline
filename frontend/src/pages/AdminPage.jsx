@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import './AdminPage.css'
 import { useCurrentUser } from '../auth.js'
-import { DatabaseStorage, Footer, JobQueue, Navbar, ScheduleSession, UsersTable } from '../components'
+import { ArchiveUpload, DatabaseStorage, Footer, JobQueue, Navbar, ScheduleSession, UsersTable } from '../components'
 
 function Admin() {
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [successMsg, setSuccessMsg] = useState('')
+  const [storageVersion, setStorageVersion] = useState(0)
   const me = useCurrentUser()
 
   useEffect(() => {
@@ -49,27 +50,18 @@ function Admin() {
           </section>
 
           <div className="admin-stack">
-            <div className="session-controls">
-              <section className="admin-section sessions">
-                <h2>Observatory Sessions</h2>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsModalOpen(true)
-                    setSuccessMsg('')
-                  }}
-                >
-                  Schedule New Session
-                </button>
-                {successMsg && <p className="success-msg">{successMsg}</p>}
-              </section>
-
-              <div className="database-storage-divider">
-                <DatabaseStorage />
-              </div>
+            <div className="storage-upload-controls">
+              <DatabaseStorage key={storageVersion} />
+              <ArchiveUpload onUploaded={() => setStorageVersion((version) => version + 1)} />
             </div>
 
-            <JobQueue refreshKey={successMsg} />
+            <JobQueue
+              refreshKey={successMsg}
+              onScheduleSession={() => {
+                setIsModalOpen(true)
+                setSuccessMsg('')
+              }}
+            />
           </div>
         </div>
       </main>

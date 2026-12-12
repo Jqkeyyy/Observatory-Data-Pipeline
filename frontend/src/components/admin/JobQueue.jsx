@@ -11,7 +11,7 @@ function formatSeconds(seconds) {
   return `${seconds}s`
 }
 
-function JobQueue({ refreshKey }) {
+function JobQueue({ refreshKey, onScheduleSession }) {
   const [jobs, setJobs] = useState(null)
   const [archives, setArchives] = useState(null)
   const [error, setError] = useState('')
@@ -127,9 +127,11 @@ function JobQueue({ refreshKey }) {
   const visibleRows = queueItems.slice((page - 1) * pageSize, page * pageSize)
 
   return (
-    <section className="admin-section queue">
+    <section className="admin-section queue" aria-label="Session queue">
       <div className="queue-heading">
-        <h2>Queue</h2>
+        <button type="button" onClick={onScheduleSession}>
+          Schedule New Session
+        </button>
         <button type="button" onClick={refreshQueue} disabled={refreshing}>
           {refreshing ? 'Refreshing...' : 'Refresh'}
         </button>
