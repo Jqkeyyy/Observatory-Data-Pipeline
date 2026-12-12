@@ -71,6 +71,7 @@ Admins (professors):
 - Pick a different capture interval (30 seconds at the fastest)
 - Cancel capture sessions
 - Make someone an admin or a normal user, and delete accounts
+- Check the PostgreSQL database size
 
 The Pi:
 - Gets its jobs and uploads pictures using PI_API_KEY, not Google sign-in

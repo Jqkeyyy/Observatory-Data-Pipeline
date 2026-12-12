@@ -17,7 +17,7 @@ import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from flask import Blueprint, abort, jsonify, request
+from flask import Blueprint, abort, jsonify, request, send_file
 from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 from sqlalchemy import func, or_, select, text
@@ -139,6 +139,117 @@ def get_session_jobs():
 
         jobs = db.scalars(query).all()
         return jsonify([job.to_dict() for job in jobs]), 200
+
+
+@sessions_bp.get("/archives")
+@admin_required
+def get_session_archives():
+    """List every stored observing-session archive, including archives without a capture job."""
+    archive_dir = session_zip(0).parent
+    archive_ids = set()
+    for path in archive_dir.glob("session_*.zip"):
+        match = re.fullmatch(r"session_(\d+)\.zip", path.name)
+        if match and path.is_file() and not path.is_symlink():
+            archive_ids.add(int(match.group(1)))
+
+    if not archive_ids:
+        return jsonify([]), 200
+
+    with SessionLocal() as db:
+        session_rows = db.execute(
+            select(
+                ObservingSession.id,
+                ObservingSession.night_of,
+                ObservingSession.started_at,
+                ObservingSession.ended_at,
+                func.count(Image.id),
+            )
+            .outerjoin(Image, Image.session_id == ObservingSession.id)
+            .where(ObservingSession.id.in_(archive_ids))
+            .group_by(ObservingSession.id)
+        ).all()
+        job_rows = db.execute(
+            select(Image.session_id, Image.meta["job_id"].as_integer())
+            .where(
+                Image.session_id.in_(archive_ids),
+                Image.meta["job_id"].as_integer().is_not(None),
+            )
+            .distinct()
+        ).all()
+
+    sessions = {
+        row.id: {
+            "id": row.id,
+            "night_of": row.night_of.isoformat(),
+            "started_at": row.started_at.isoformat() if row.started_at else None,
+            "ended_at": row.ended_at.isoformat() if row.ended_at else None,
+            "image_count": row[4],
+            "job_ids": [],
+        }
+        for row in session_rows
+    }
+    for session_id, job_id in job_rows:
+        if session_id in sessions:
+            sessions[session_id]["job_ids"].append(job_id)
+
+    archives = [
+        sessions.get(session_id, {
+            "id": session_id,
+            "night_of": None,
+            "started_at": None,
+            "ended_at": None,
+            "image_count": 0,
+            "job_ids": [],
+        })
+        for session_id in archive_ids
+    ]
+    archives.sort(key=lambda archive: (archive["night_of"] or "", archive["id"]), reverse=True)
+    return jsonify(archives), 200
+
+
+@sessions_bp.get("/archives/<int:session_id>/download")
+@admin_required
+def download_session_archive(session_id):
+    """Download a stored observing-session archive."""
+    archive = session_zip(session_id)
+    if not archive.is_file() or archive.is_symlink():
+        abort(404)
+    return send_file(
+        archive,
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name=archive.name,
+    )
+
+
+@sessions_bp.get("/<int:job_id>/download")
+@admin_required
+def download_session_job(job_id):
+    """Download the observing-night archive containing pictures from this capture job."""
+    with SessionLocal() as db:
+        if db.get(SessionJob, job_id) is None:
+            abort(404)
+        session_ids = db.scalars(
+            select(Image.session_id)
+            .where(Image.meta["job_id"].as_integer() == job_id)
+            .distinct()
+        ).all()
+
+    if not session_ids:
+        return jsonify({"error": "No uploaded pictures were found for this session."}), 404
+    if len(session_ids) != 1:
+        return jsonify({"error": "This capture spans multiple observing sessions."}), 409
+
+    archive = session_zip(session_ids[0])
+    if not archive.is_file():
+        return jsonify({"error": "The session archive is not available."}), 404
+
+    return send_file(
+        archive,
+        mimetype="application/zip",
+        as_attachment=True,
+        download_name=archive.name,
+    )
 
 
 @sessions_bp.get("/next-pending")

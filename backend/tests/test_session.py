@@ -486,6 +486,58 @@ def test_upload_images(
             assert image.file_path.split("/")[-1] in zf.namelist()
 
 
+def test_admin_can_download_session_archive(client, job, upload_storage, capture_time):
+    response = client.post(
+        f"{URL}/upload",
+        data={
+            "job_id": str(job["id"]),
+            "archive": (make_archive(capture_time), "images.zip"),
+        },
+        headers=PI,
+        content_type="multipart/form-data",
+    )
+    assert response.status_code == 201
+    session_id = response.get_json()["session_id"]
+
+    with SessionLocal() as db:
+        db.get(SessionJob, job["id"]).status = "completed"
+        db.commit()
+
+    archives = client.get(f"{URL}/archives")
+    assert archives.status_code == 200
+    archive_record = archives.get_json()[0]
+    assert archive_record["id"] == session_id
+    assert archive_record["night_of"] == storage.night_of(capture_time).isoformat()
+    assert archive_record["image_count"] == 1
+    assert archive_record["job_ids"] == [job["id"]]
+
+    archive_download = client.get(f"{URL}/archives/{session_id}/download")
+    assert archive_download.status_code == 200
+    assert archive_download.mimetype == "application/zip"
+
+    download = client.get(f"{URL}/{job['id']}/download")
+
+    assert download.status_code == 200
+    assert download.mimetype == "application/zip"
+    assert download.headers["Content-Disposition"] == f'attachment; filename=session_{session_id}.zip'
+    with zipfile.ZipFile(io.BytesIO(download.data)) as archive:
+        assert archive.namelist()
+
+
+def test_student_cannot_download_session_archive(client, job, users):
+    sign_in(client, users["student"])
+
+    response = client.get(f"{URL}/{job['id']}/download")
+
+    assert response.status_code == 403
+
+
+def test_download_missing_session_archive_returns_not_found(client, job):
+    response = client.get(f"{URL}/{job['id']}/download")
+
+    assert response.status_code == 404
+
+
 def test_duplicate_upload(
     client, job, upload_storage, capture_time
 ):

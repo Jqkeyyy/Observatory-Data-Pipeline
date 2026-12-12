@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 from authlib.integrations.base_client import OAuthError
 from authlib.integrations.flask_client import OAuth
 from flask import Blueprint, abort, current_app, g, jsonify, redirect, request, session
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from db.models import User
@@ -241,6 +241,15 @@ def me():
 
 
 # ---------- user management (Admin page) ----------
+
+@bp.get("/api/admin/database-size")
+@admin_required
+def get_database_size():
+    """Current PostgreSQL database size in bytes (includes tables and indexes)."""
+    with SessionLocal() as db:
+        size_bytes = db.execute(text("SELECT pg_database_size(current_database())")).scalar_one()
+    return jsonify({"size_bytes": size_bytes})
+
 
 @bp.get("/api/users")
 @admin_required

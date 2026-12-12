@@ -29,15 +29,35 @@
 .admin-columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: 24px;
+  gap: 80px;
   align-items: start;
   margin-top: 24px;
 }
 
+.admin-columns > .admin-section {
+  display: flex;
+  flex-direction: column;
+}
+
 .admin-stack {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 24px;
   min-width: 0;
+}
+
+.session-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 16px;
+}
+
+.database-storage-divider {
+  display: flex;
+  align-items: stretch;
+  padding-left: 16px;
+  border-left: 1px solid var(--line);
 }
 
 .sessions {
@@ -58,24 +78,97 @@
   }
 }
 
+.database-storage {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.database-storage-reading {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+
+  span {
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+
+  strong {
+    color: var(--text-h);
+    font-size: 1.35rem;
+    line-height: 1;
+  }
+}
+
 @media (max-width: 1000px) {
   .admin-columns {
     grid-template-columns: 1fr;
   }
 }
-.queue h2 {
+
+@media (max-width: 600px) {
+  .session-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .database-storage-divider {
+    border-left: none;
+    border-top: 1px solid var(--line);
+    padding: 16px 0 0;
+  }
+
+  .database-storage {
+    flex: 1;
+    justify-content: space-between;
+  }
+}
+.queue-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.queue-heading h2 {
   border-bottom: none;
-  margin-bottom: 4px;
-  padding-bottom: 0;
+  margin: 0;
+  padding: 0;
 }
 
 .queue-tabs {
   display: flex;
+  justify-content: center;
   border-bottom: 1px solid var(--line);
 }
 
+.queue-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 12px;
+  font-size: 14px;
+
+  > div {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+}
+
 #admin .queue-tabs button {
-  flex: 1;
+  flex: 1 1 0;
   background: none;
   border: none;
   border-bottom: 3px solid transparent;
@@ -88,8 +181,16 @@
   }
 }
 
-.queue-list {
-  min-height: 240px;
+.queue-list,
+.users-list {
+  flex: 1;
+  min-height: 480px;
+}
+
+.queue {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
 }
 
 #admin input,
@@ -179,6 +280,12 @@
   text-align: right;
 }
 
+.queue .users th:last-child,
+.queue .users td.row-actions {
+  width: 1%;
+  white-space: nowrap;
+}
+
 .admin-note {
   margin: 8px 0 16px;
 }
@@ -223,6 +330,7 @@
 .status-badge.pending { background: rgba(52, 152, 219, 0.15); color: #3498db; }
 .status-badge.completed { background: rgba(46, 204, 113, 0.15); color: #2ecc71; }
 .status-badge.error { background: rgba(231, 76, 60, 0.15); color: #e74c3c; }
+.status-badge.available { background: rgba(46, 204, 113, 0.15); color: #2ecc71; }
 
 .success-msg {
   color: #2ecc71;

@@ -223,3 +223,16 @@ def test_only_admins_manage_users(client, users):
     assert client.patch(f"/api/users/{users['admin']}", json={"role": "user"}).status_code == 403
     sign_in(client, users["admin"])
     assert client.get("/api/users").status_code == 200
+
+
+def test_database_size_is_admin_only(client, users):
+    endpoint = "/api/admin/database-size"
+    assert client.get(endpoint).status_code == 401
+
+    sign_in(client, users["student"])
+    assert client.get(endpoint).status_code == 403
+
+    sign_in(client, users["admin"])
+    response = client.get(endpoint)
+    assert response.status_code == 200
+    assert response.get_json()["size_bytes"] > 0
