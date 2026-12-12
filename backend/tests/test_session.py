@@ -107,6 +107,64 @@ def job(client, users, device):
     return response.get_json()
 
 
+def test_upcoming_sessions_are_public_and_limited_to_five(client, device):
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        jobs = [
+            SessionJob(
+                device_id=device,
+                duration_seconds=120,
+                interval_seconds=60,
+                scheduled_for=now + timedelta(days=day),
+                status="pending",
+            )
+            for day in range(1, 8)
+        ]
+        jobs.extend([
+            SessionJob(
+                device_id=device,
+                duration_seconds=120,
+                interval_seconds=60,
+                scheduled_for=None,
+                status="pending",
+            ),
+            SessionJob(
+                device_id=device,
+                duration_seconds=120,
+                interval_seconds=60,
+                scheduled_for=now - timedelta(days=1),
+                status="pending",
+            ),
+            SessionJob(
+                device_id=device,
+                duration_seconds=120,
+                interval_seconds=60,
+                scheduled_for=now + timedelta(days=8),
+                status="completed",
+            ),
+        ])
+        db.add_all(jobs)
+        db.commit()
+        expected = [
+            job.scheduled_for.isoformat()
+            for job in db.query(SessionJob)
+            .filter(
+                SessionJob.device_id == device,
+                SessionJob.status == "pending",
+                SessionJob.scheduled_for > now,
+            )
+            .order_by(SessionJob.scheduled_for.asc())
+            .limit(5)
+        ]
+
+    response = client.get(f"{URL}/upcoming")
+
+    assert response.status_code == 200
+    sessions = response.get_json()
+    assert [session["scheduled_for"] for session in sessions] == expected
+    assert all(set(session) == {"scheduled_for", "duration_seconds"} for session in sessions)
+
+
 
 
 def test_create_job(client, users, device):
@@ -690,12 +748,30 @@ def test_admin_can_download_session_archive(client, job, upload_storage, capture
         assert archive.namelist()
 
 
-def test_student_cannot_download_session_archive(client, job, users):
+def test_student_can_download_session_archive(client, job, users, upload_storage, capture_time):
+    upload = client.post(
+        f"{URL}/upload",
+        data={
+            "job_id": str(job["id"]),
+            "archive": (make_archive(capture_time), "images.zip"),
+        },
+        headers=PI,
+        content_type="multipart/form-data",
+    )
+    assert upload.status_code == 201
+
+    with SessionLocal() as db:
+        db.get(SessionJob, job["id"]).status = "completed"
+        db.commit()
+
     sign_in(client, users["student"])
 
     response = client.get(f"{URL}/{job['id']}/download")
 
-    assert response.status_code == 403
+    assert response.status_code == 200
+    assert response.mimetype == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+        assert archive.namelist()
 
 
 def test_download_missing_session_archive_returns_not_found(client, job):

@@ -274,6 +274,7 @@ def test_pending_images_are_hidden_until_admin_approves_them(client, users, nigh
     sign_in(client, users["admin"])
     visible = client.get(f"/api/images?tag={PENDING_REVIEW_TAG}")
     assert visible.status_code == 200
+    assert visible.headers["X-Total-Count"] == "1"
     assert [image["id"] for image in visible.get_json()] == [pending_id]
     admin_tags = {entry["tag"] for entry in client.get("/api/tags").get_json()}
     assert PENDING_REVIEW_TAG in admin_tags

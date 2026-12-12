@@ -25,6 +25,10 @@
   line-height: 1.4;
 }
 
+.nav-user-name {
+  color: #fff;
+}
+
 .nav-links a {
   color: rgba(255, 255, 255, 0.92);
   text-decoration: none;

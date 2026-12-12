@@ -147,6 +147,31 @@ def get_session_jobs():
         return jsonify([job.to_dict() for job in jobs]), 200
 
 
+@sessions_bp.get("/upcoming")
+def get_upcoming_sessions():
+    """Public schedule preview with only the next five upcoming observation times."""
+    now_utc = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        jobs = db.scalars(
+            select(SessionJob)
+            .where(
+                SessionJob.device_id == DEVICE_ID,
+                SessionJob.status == "pending",
+                SessionJob.scheduled_for > now_utc,
+            )
+            .order_by(SessionJob.scheduled_for.asc())
+            .limit(5)
+        ).all()
+        upcoming = [
+            {
+                "scheduled_for": job.scheduled_for.isoformat(),
+                "duration_seconds": job.duration_seconds,
+            }
+            for job in jobs
+        ]
+    return jsonify(upcoming), 200
+
+
 @sessions_bp.get("/archives")
 @contributor_required
 def get_session_archives():

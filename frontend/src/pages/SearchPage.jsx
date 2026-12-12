@@ -362,7 +362,6 @@ function Search() {
   const labelMap = new Map(tagChoices.map((t) => [normalizeTag(t), t]))
   const isAdmin = user?.role === 'admin'
   const isContributor = isAdmin || user?.role === 'student'
-  const isStudent = user?.role === 'student'
   const isShowingPendingReview = filters.tags.includes(pendingReviewTag)
 
   function clearSelection() {
