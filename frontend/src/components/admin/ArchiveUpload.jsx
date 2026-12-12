@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import './ArchiveUpload.css'
 
 const MIN_PREVIEW_PIXELS = 960 * 540
 const JPEG_EXTENSION = /\.jpe?g$/i

@@ -11,7 +11,7 @@ function formatSeconds(seconds) {
   return `${seconds}s`
 }
 
-function JobQueue({ refreshKey, onScheduleSession }) {
+function JobQueue({ refreshKey, onScheduleSession, readOnly = false }) {
   const [jobs, setJobs] = useState(null)
   const [archives, setArchives] = useState(null)
   const [error, setError] = useState('')
@@ -129,9 +129,11 @@ function JobQueue({ refreshKey, onScheduleSession }) {
   return (
     <section className="admin-section queue" aria-label="Session queue">
       <div className="queue-heading">
-        <button type="button" onClick={onScheduleSession}>
-          Schedule New Session
-        </button>
+        {!readOnly && (
+          <button type="button" onClick={onScheduleSession}>
+            Schedule New Session
+          </button>
+        )}
         <button type="button" onClick={refreshQueue} disabled={refreshing}>
           {refreshing ? 'Refreshing...' : 'Refresh'}
         </button>
@@ -226,7 +228,7 @@ function JobQueue({ refreshKey, onScheduleSession }) {
                       </>
                     )}
                     <td className="row-actions">
-                      {job.status === 'pending' && (
+                      {!readOnly && job.status === 'pending' && (
                         <button type="button" className="danger" onClick={() => cancelJob(job)}>
                           Cancel
                         </button>

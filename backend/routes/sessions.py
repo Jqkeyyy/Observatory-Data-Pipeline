@@ -12,21 +12,23 @@ polling for work, reporting status, and uploading the finished pictures.
 """
 
 import io
+import os
 import re
+import shutil
 import tempfile
 import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from flask import Blueprint, abort, jsonify, request, send_file
+from flask import Blueprint, abort, g, jsonify, request, send_file
 from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
 from sqlalchemy import func, or_, select, text
 from werkzeug.exceptions import HTTPException
 from werkzeug.utils import secure_filename
 
-from auth import admin_required, login_required, pi_required
-from db.models import Image, ObservingSession, SessionJob
+from auth import admin_required, contributor_required, is_admin, pi_required
+from db.models import Image, ObservingSession, PENDING_REVIEW_TAG, SessionJob
 from db.session import SessionLocal
 from storage import DATA_DIR, THUMBNAILS_DIR, TZ, night_of, save_thumbnail, session_zip
 
@@ -128,7 +130,7 @@ def create_session_job():
 
 
 @sessions_bp.get("")
-@login_required
+@contributor_required
 def get_session_jobs():
     """Every capture job, newest first. Optional: ?status=pending"""
     status_filter = (request.args.get("status") or "").lower()
@@ -146,7 +148,7 @@ def get_session_jobs():
 
 
 @sessions_bp.get("/archives")
-@admin_required
+@contributor_required
 def get_session_archives():
     """List every stored observing-session archive, including archives without a capture job."""
     archive_dir = session_zip(0).parent
@@ -160,26 +162,32 @@ def get_session_archives():
         return jsonify([]), 200
 
     with SessionLocal() as db:
+        image_count = func.count(Image.id)
+        if not is_admin():
+            image_count = image_count.filter(~Image.tags.contains([PENDING_REVIEW_TAG]))
         session_rows = db.execute(
             select(
                 ObservingSession.id,
                 ObservingSession.night_of,
                 ObservingSession.started_at,
                 ObservingSession.ended_at,
-                func.count(Image.id),
+                image_count,
             )
             .outerjoin(Image, Image.session_id == ObservingSession.id)
             .where(ObservingSession.id.in_(archive_ids))
             .group_by(ObservingSession.id)
         ).all()
-        job_rows = db.execute(
+        job_query = (
             select(Image.session_id, Image.meta["job_id"].as_integer())
             .where(
                 Image.session_id.in_(archive_ids),
                 Image.meta["job_id"].as_integer().is_not(None),
             )
             .distinct()
-        ).all()
+        )
+        if not is_admin():
+            job_query = job_query.where(~Image.tags.contains([PENDING_REVIEW_TAG]))
+        job_rows = db.execute(job_query).all()
 
     sessions = {
         row.id: {
@@ -192,6 +200,12 @@ def get_session_archives():
         }
         for row in session_rows
     }
+    if not is_admin():
+        sessions = {
+            session_id: session
+            for session_id, session in sessions.items()
+            if session["image_count"] > 0
+        }
     for session_id, job_id in job_rows:
         if session_id in sessions:
             sessions[session_id]["job_ids"].append(job_id)
@@ -206,54 +220,97 @@ def get_session_archives():
             "job_ids": [],
         })
         for session_id in archive_ids
+        if is_admin() or session_id in sessions
     ]
     archives.sort(key=lambda archive: (archive["night_of"] or "", archive["id"]), reverse=True)
     return jsonify(archives), 200
 
 
-@sessions_bp.get("/archives/<int:session_id>/download")
-@admin_required
-def download_session_archive(session_id):
-    """Download a stored observing-session archive."""
+def send_session_archive(session_id):
     archive = session_zip(session_id)
     if not archive.is_file() or archive.is_symlink():
         abort(404)
-    return send_file(
-        archive,
-        mimetype="application/zip",
-        as_attachment=True,
-        download_name=archive.name,
-    )
+    if is_admin():
+        return send_file(
+            archive,
+            mimetype="application/zip",
+            as_attachment=True,
+            download_name=archive.name,
+        )
+
+    with SessionLocal() as db:
+        image_rows = db.execute(
+            select(Image.file_path, Image.tags).where(Image.session_id == session_id)
+        ).all()
+    published_names = {
+        Path(file_path).name
+        for file_path, tags in image_rows
+        if PENDING_REVIEW_TAG not in (tags or [])
+    }
+    if not published_names:
+        abort(404)
+
+    with zipfile.ZipFile(archive) as source:
+        archive_infos = [info for info in source.infolist() if not info.is_dir()]
+        archive_names = {Path(info.filename).name for info in archive_infos}
+        if archive_names == published_names and len(archive_infos) == len(published_names):
+            return send_file(
+                archive,
+                mimetype="application/zip",
+                as_attachment=True,
+                download_name=archive.name,
+            )
+
+    fd, filtered_path = tempfile.mkstemp(prefix=f"session-{session_id}-", suffix=".zip", dir=DATA_DIR)
+    os.close(fd)
+    cleanup_on_return = False
+    try:
+        with zipfile.ZipFile(archive) as source, zipfile.ZipFile(filtered_path, "w", compression=zipfile.ZIP_DEFLATED) as filtered:
+            for info in source.infolist():
+                if info.is_dir() or Path(info.filename).name not in published_names:
+                    continue
+                with source.open(info) as original, filtered.open(info.filename, "w") as copied:
+                    shutil.copyfileobj(original, copied)
+
+        response = send_file(
+            filtered_path,
+            mimetype="application/zip",
+            as_attachment=True,
+            download_name=archive.name,
+        )
+        response.call_on_close(lambda: Path(filtered_path).unlink(missing_ok=True))
+        cleanup_on_return = True
+        return response
+    finally:
+        if not cleanup_on_return:
+            Path(filtered_path).unlink(missing_ok=True)
+
+
+@sessions_bp.get("/archives/<int:session_id>/download")
+@contributor_required
+def download_session_archive(session_id):
+    """Download a stored archive; student downloads omit submissions awaiting review."""
+    return send_session_archive(session_id)
 
 
 @sessions_bp.get("/<int:job_id>/download")
-@admin_required
+@contributor_required
 def download_session_job(job_id):
     """Download the observing-night archive containing pictures from this capture job."""
     with SessionLocal() as db:
         if db.get(SessionJob, job_id) is None:
             abort(404)
-        session_ids = db.scalars(
-            select(Image.session_id)
-            .where(Image.meta["job_id"].as_integer() == job_id)
-            .distinct()
-        ).all()
+        session_query = select(Image.session_id).where(Image.meta["job_id"].as_integer() == job_id)
+        if not is_admin():
+            session_query = session_query.where(~Image.tags.contains([PENDING_REVIEW_TAG]))
+        session_ids = db.scalars(session_query.distinct()).all()
 
     if not session_ids:
         return jsonify({"error": "No uploaded pictures were found for this session."}), 404
     if len(session_ids) != 1:
         return jsonify({"error": "This capture spans multiple observing sessions."}), 409
 
-    archive = session_zip(session_ids[0])
-    if not archive.is_file():
-        return jsonify({"error": "The session archive is not available."}), 404
-
-    return send_file(
-        archive,
-        mimetype="application/zip",
-        as_attachment=True,
-        download_name=archive.name,
-    )
+    return send_session_archive(session_ids[0])
 
 
 @sessions_bp.get("/next-pending")
@@ -400,7 +457,9 @@ def pictures_from_archive(source, allowed_extensions=IMAGE_EXTENSIONS):
     return sorted(pictures, key=lambda picture: picture[1])
 
 
-def store_night_pictures(pictures, *, source_name, job_id=None, thumbnails=None, validate=False):
+def store_night_pictures(
+    pictures, *, source_name, job_id=None, thumbnails=None, validate=False, initial_tags=None
+):
     pictures = sorted(pictures, key=lambda picture: picture[1])
     first, last = pictures[0][1], pictures[-1][1]
     night = night_of(first)
@@ -477,6 +536,7 @@ def store_night_pictures(pictures, *, source_name, job_id=None, thumbnails=None,
                     height=height,
                     file_size_bytes=len(data),
                     meta=metadata,
+                    tags=list(initial_tags or []),
                 ))
                 added += 1
 
@@ -489,12 +549,17 @@ def store_night_pictures(pictures, *, source_name, job_id=None, thumbnails=None,
         }
 
 
-def store_pictures_by_night(pictures, *, source_name):
+def store_pictures_by_night(pictures, *, source_name, initial_tags=None):
     groups = {}
     for picture in pictures:
         groups.setdefault(night_of(picture[1]), []).append(picture)
     return [
-        store_night_pictures(group, source_name=source_name, validate=True)
+        store_night_pictures(
+            group,
+            source_name=source_name,
+            validate=True,
+            initial_tags=initial_tags,
+        )
         for _, group in sorted(groups.items())
     ]
 
@@ -557,9 +622,12 @@ def upload_observing_session():
 
 
 @sessions_bp.post("/admin-upload")
-@admin_required
+@contributor_required
 def upload_admin_images():
-    """Admins may upload a ZIP archive containing JPGs or individual JPG files."""
+    """Students submit JPGs for review; admins may upload published JPGs directly."""
+    review_required = g.user.role == "student"
+    source_name = "student-upload" if review_required else "admin-upload"
+    initial_tags = [PENDING_REVIEW_TAG] if review_required else []
     archive = request.files.get("archive")
     image_files = [file for file in request.files.getlist("images") if file.filename]
     if archive and image_files:
@@ -592,7 +660,11 @@ def upload_admin_images():
                     return jsonify({"error": error.description}), error.code
                 if not pictures:
                     return jsonify({"error": "The ZIP archive contains no JPG/JPEG images."}), 400
-                sessions = store_pictures_by_night(pictures, source_name="admin-upload")
+                sessions = store_pictures_by_night(
+                    pictures,
+                    source_name=source_name,
+                    initial_tags=initial_tags,
+                )
     elif image_files:
         fallback_raw = request.form.get("fallback_captured_at", "").strip()
         try:
@@ -619,7 +691,11 @@ def upload_admin_images():
                 return jsonify({"error": error.description}), error.code
             file.stream.seek(0)
             pictures.append((name, captured, lambda file=file: file.stream.read()))
-        sessions = store_pictures_by_night(pictures, source_name="admin-upload")
+        sessions = store_pictures_by_night(
+            pictures,
+            source_name=source_name,
+            initial_tags=initial_tags,
+        )
     else:
         return jsonify({"error": "Choose one ZIP archive or at least one JPG/JPEG image."}), 400
 
@@ -631,12 +707,17 @@ def upload_admin_images():
         for name in session["low_resolution_images"]
     ]
     message = (
-        f"Uploaded {total_added} image{'' if total_added == 1 else 's'} "
-        f"across {session_count} observing session{'' if session_count == 1 else 's'}."
+        f"Submitted {total_added} image{'' if total_added == 1 else 's'} for admin review."
+        if review_required
+        else (
+            f"Uploaded {total_added} image{'' if total_added == 1 else 's'} "
+            f"across {session_count} observing session{'' if session_count == 1 else 's'}."
+        )
     )
     return jsonify({
         "status": "success",
         "images_added": total_added,
+        "review_required": review_required,
         "low_resolution_images": low_resolution_images,
         "sessions": [
             {

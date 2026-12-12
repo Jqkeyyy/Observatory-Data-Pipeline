@@ -6,6 +6,8 @@ from sqlalchemy.dialects.postgresql import ARRAY
 
 from db.base import Base
 
+PENDING_REVIEW_TAG = "pending-review"
+
 
 class ObservingSession(Base):
     __tablename__ = "observing_session"
@@ -93,13 +95,11 @@ class SessionJob(Base):
 
 
 class User(Base):
-    """role "user" = student: can view images and use capture sessions.
-    role "admin" = professor: can also create and cancel capture sessions (and pick their interval),
-    edit image titles and tags, edit an image's target/exposure/sharpness, delete images, and manage users."""
+    """Users are applicants, students can contribute archive content, and admins manage everything."""
 
     __tablename__ = "users"  # "user" is a reserved word in Postgres
     __table_args__ = (
-        CheckConstraint("role IN ('admin', 'user')", name="ck_users_role"),
+        CheckConstraint("role IN ('admin', 'student', 'user')", name="ck_users_role"),
         CheckConstraint("email = lower(email)", name="ck_users_email_lowercase"),
     )
 

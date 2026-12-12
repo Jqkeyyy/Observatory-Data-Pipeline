@@ -76,9 +76,11 @@ const tagChoices = Array.from(
 
 // Images per page. The server sends one page at a time, so this works however many images there are.
 const perPage = 25
+const pendingReviewTag = 'pending-review'
 
 function formatTagLabel(tag, labelMap) {
   const norm = normalizeTag(tag)
+  if (norm === pendingReviewTag) return 'Under review'
   if (labelMap.has(norm)) return labelMap.get(norm)
   return norm
     .split(/\s+/)
@@ -359,6 +361,9 @@ function Search() {
 
   const labelMap = new Map(tagChoices.map((t) => [normalizeTag(t), t]))
   const isAdmin = user?.role === 'admin'
+  const isContributor = isAdmin || user?.role === 'student'
+  const isStudent = user?.role === 'student'
+  const isShowingPendingReview = filters.tags.includes(pendingReviewTag)
 
   function clearSelection() {
     setSelectionMode(false)
@@ -491,7 +496,7 @@ function Search() {
   }
 
   function toggleSelectionMode() {
-    if (!isAdmin) return
+    if (!isContributor) return
     if (selectionMode) {
       clearSelection()
       return
@@ -517,9 +522,31 @@ function Search() {
     setSelectedImageIds((current) => [...current, imageId])
   }
 
+  function togglePageSelection() {
+    const pageIds = pageImages.map((image) => image.id)
+    const pageIsSelected = pageIds.length > 0 && pageIds.every((id) => selectedImageIds.includes(id))
+    const nextSelection = new Set(selectedImageIds)
+
+    if (pageIsSelected) {
+      pageIds.forEach((id) => nextSelection.delete(id))
+    } else {
+      pageIds.forEach((id) => nextSelection.add(id))
+    }
+
+    if (nextSelection.size > 200) {
+      setBulkError('You can select up to 200 images at a time.')
+      return
+    }
+
+    setSelectedImageIds(Array.from(nextSelection))
+    setBulkError('')
+    setBulkMessage('')
+    setConfirmBulkDelete(false)
+  }
+
   async function handleBulkAddTags() {
     const addTags = Array.from(new Set(tagsInput.map(normalizeTag).filter(Boolean))).sort()
-    if (!isAdmin || !addTags.length || !selectedImageIds.length || bulkBusy) return
+    if (!isContributor || !addTags.length || !selectedImageIds.length || bulkBusy) return
 
     setBulkBusy(true)
     setBulkError('')
@@ -553,6 +580,38 @@ function Search() {
       )
     } catch (err) {
       setBulkError(err.message || 'Could not add the tag to selected images.')
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  async function handleBulkApprove() {
+    if (!isAdmin || !selectedImageIds.length || bulkBusy) return
+
+    setBulkBusy(true)
+    setBulkError('')
+    setBulkMessage('')
+    try {
+      const res = await fetch('/api/images/bulk/approve', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image_ids: selectedImageIds }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || data.detail || `Could not approve selected images (${res.status})`)
+      }
+      if (!Array.isArray(data.approved_ids) || data.approved_ids.length !== selectedImageIds.length) {
+        throw new Error('The server did not confirm all selected images were approved.')
+      }
+
+      setSelectedImageIds([])
+      setConfirmBulkDelete(false)
+      setBulkMessage(`Approved ${data.approved_ids.length} image${data.approved_ids.length === 1 ? '' : 's'}.`)
+      setImagesVersion((current) => current + 1)
+    } catch (err) {
+      setBulkError(err.message || 'Could not approve selected images.')
     } finally {
       setBulkBusy(false)
     }
@@ -599,7 +658,7 @@ function Search() {
   }
 
   async function handleRemoveTag(imageId, currentTags, tagToRemove) {
-    if (!isAdmin || removingTag) return
+    if (!isContributor || removingTag) return
 
     const nextTags = (currentTags ?? [])
       .map(normalizeTag)
@@ -630,7 +689,7 @@ function Search() {
   }
 
   async function handleConfirmDelete() {
-    if (!big || deleting) return
+    if (!isAdmin || !big || deleting) return
     setDeleting(true)
     setDeleteError('')
 
@@ -742,7 +801,7 @@ function Search() {
             />
 
             <div className="filter-actions">
-              {isAdmin && (
+              {isContributor && (
                 <button
                   type="button"
                   className="secondary selection-mode-toggle"
@@ -782,15 +841,36 @@ function Search() {
         </aside>
 
         <main className="archive-main">
-          {isAdmin && selectionMode && (
+          {isContributor && selectionMode && (
             <div className="selection-controls">
               <div className="selection-toolbar">
+                <button
+                  type="button"
+                  className="secondary selection-page-toggle"
+                  disabled={bulkBusy || !pageImages.length}
+                  onClick={togglePageSelection}
+                >
+                  {pageImages.length > 0 && pageImages.every((image) => selectedImageIds.includes(image.id))
+                    ? 'Deselect page'
+                    : 'Select page'}
+                </button>
                 <strong className="selection-count">{selectedImageIds.length} selected</strong>
                 {selectedImageIds.length === 0 && (
                   <span className="selection-hint">Click images to select them</span>
                 )}
 
-                {selectedImageIds.length > 0 && (
+                {isAdmin && isShowingPendingReview && selectedImageIds.length > 0 && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={bulkBusy}
+                    onClick={handleBulkApprove}
+                  >
+                    {bulkBusy ? 'Working...' : 'Approve selected'}
+                  </button>
+                )}
+
+                {isAdmin && selectedImageIds.length > 0 && (
                   confirmBulkDelete ? (
                     <div className="bulk-delete-confirm">
                       <span>Delete {selectedImageIds.length} selected images?</span>
@@ -904,14 +984,14 @@ function Search() {
 
 
             <div className={`modal-body${isAdmin ? ' has-sidebar' : ''}`}>
-              {isAdmin && (
+              {isContributor && (
                 <aside className="modal-sidebar">
                   <div className="modal-sidebar-section">
                     <h3>Edit Image</h3>
                     <TagAdder
                       key={`${big.id}:${big.title ?? ''}:${(big.tags ?? []).join(',')}`}
                       image={big}
-                      canEditTags={isAdmin}
+                      canEditTags={isContributor}
                       availableTags={tags}
                       labelMap={labelMap}
                       onUpdated={(updatedImage) => handleImageUpdated(big.id, updatedImage)}
@@ -970,7 +1050,7 @@ function Search() {
                     big.tags.map((t) => (
                       <span key={t} className="tag-chip">
                         <span>{t}</span>
-                        {isAdmin && (
+                        {isContributor && (
                           <button
                             type="button"
                             className="tag-remove"

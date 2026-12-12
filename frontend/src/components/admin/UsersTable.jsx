@@ -20,8 +20,12 @@ function UsersTable({ me }) {
 
   async function changeRole(user, role) {
     const question = role === 'admin'
-      ? `Make ${user.name} an admin? They'll be able to change capture settings and manage users.`
-      : `Remove admin access from ${user.name}?`
+      ? `Make ${user.name} an admin? They'll be able to manage users, sessions, and archive content.`
+      : role === 'student'
+        ? `Make ${user.name} a student contributor? They'll be able to upload images and edit archive content, but not delete images or manage users.`
+        : user.role === 'admin'
+          ? `Remove admin access from ${user.name}?`
+          : `Remove student contributor access from ${user.name}?`
     if (!confirm(question)) return
     setError('')
     const res = await fetch(`/api/users/${user.id}`, {
@@ -92,6 +96,7 @@ function UsersTable({ me }) {
                         onChange={(e) => changeRole(user, e.target.value)}
                       >
                         <option value="user">User</option>
+                        <option value="student">Student</option>
                         <option value="admin">Admin</option>
                       </select>
                     </td>
@@ -101,7 +106,7 @@ function UsersTable({ me }) {
                           type="button"
                           className="danger"
                           disabled={user.role === 'admin'}
-                          title={user.role === 'admin' ? 'Change their role to User first' : undefined}
+                          title={user.role === 'admin' ? 'Change their role to User or Student first' : undefined}
                           onClick={() => deleteUser(user)}
                         >
                           Delete

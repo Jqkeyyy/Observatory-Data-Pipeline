@@ -20,8 +20,8 @@ from flask import Blueprint, abort, jsonify, request, send_file, send_from_direc
 from sqlalchemy import Text, cast, func, or_, select
 from sqlalchemy.orm import joinedload
 
-from auth import admin_required
-from db.models import Image, ObservingSession, Target
+from auth import admin_required, contributor_required, is_admin
+from db.models import Image, ObservingSession, PENDING_REVIEW_TAG, Target
 from db.session import SessionLocal
 from storage import THUMBNAILS_DIR, session_zip
 
@@ -51,6 +51,13 @@ def image_json(img):
         "title": img.title,
         "tags": img.tags,
     }
+
+
+def visible_image(db, image_id):
+    img = db.get(Image, image_id) or abort(404)
+    if PENDING_REVIEW_TAG in (img.tags or []) and not is_admin():
+        abort(404)
+    return img
 
 
 def whole_number_arg(name, default, low, high):
@@ -107,6 +114,8 @@ def list_images():
     The X-Total-Count header says how many images match the filters in all,
     so there are more to load while you have fewer than that."""
     filters = []
+    if not is_admin():
+        filters.append(~Image.tags.contains([PENDING_REVIEW_TAG]))
     if target := request.args.get("target"):
         filters.append(Image.target.has(Target.name.ilike(target)))
     if night := date_arg("night"):
@@ -150,14 +159,14 @@ def list_images():
 @images_bp.get("/api/images/<int:image_id>")
 def get_image(image_id):
     with SessionLocal() as db:
-        img = db.get(Image, image_id) or abort(404)
+        img = visible_image(db, image_id)
         return jsonify(image_json(img))
 
 
 @images_bp.get("/api/images/<int:image_id>/thumbnail")
 def get_image_thumbnail(image_id):
     with SessionLocal() as db:
-        img = db.get(Image, image_id) or abort(404)
+        img = visible_image(db, image_id)
         if not img.preview_path:
             abort(404)
         preview = THUMBNAILS_DIR / Path(img.preview_path).name
@@ -171,7 +180,7 @@ def get_image_thumbnail(image_id):
 def get_image_original(image_id):
     """The full-size picture, pulled out of its night's zip only when someone opens it."""
     with SessionLocal() as db:
-        img = db.get(Image, image_id) or abort(404)
+        img = visible_image(db, image_id)
         zip_path = session_zip(img.session_id)
         name = Path(img.file_path).name
 
@@ -189,10 +198,10 @@ def get_image_original(image_id):
 
 
 @images_bp.route("/api/images/<int:image_id>", methods=["PATCH", "PUT"])
-@admin_required
+@contributor_required
 def update_image(image_id):
     """Change an image's details. Send only what you want to change, e.g. {"tags": ["moon", "clouds"]}.
-    Admins may edit the title, tags, target, exposure_s, or sharpness.
+    Students and admins may edit the title, tags, target, exposure_s, or sharpness.
     """
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or not data:
@@ -210,9 +219,11 @@ def update_image(image_id):
         if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
             abort(400, 'tags must be a list like ["clouds", "blurry"]')
         tags = sorted({t.strip().lower() for t in tags if t.strip()})
+        if not is_admin() and PENDING_REVIEW_TAG in tags:
+            abort(400, f"{PENDING_REVIEW_TAG!r} is reserved for admin review")
 
     with SessionLocal() as db:
-        img = db.get(Image, image_id) or abort(404)
+        img = visible_image(db, image_id)
         if "title" in data:
             title = data["title"]
             img.title = (title.strip() or None) if isinstance(title, str) else None
@@ -237,9 +248,9 @@ def update_image(image_id):
 
 
 @images_bp.patch("/api/images/bulk")
-@admin_required
+@contributor_required
 def bulk_add_image_tags():
-    """Add tags to several images at once (admins only)."""
+    """Add tags to several published images at once (students and admins)."""
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or set(data) != {"image_ids", "add_tags"}:
         abort(400, 'send exactly {"image_ids": [...], "add_tags": [...]}')
@@ -250,17 +261,43 @@ def bulk_add_image_tags():
     add_tags = sorted({tag.strip().lower() for tag in requested_tags if tag.strip()})
     if not add_tags:
         abort(400, "add_tags must contain at least one non-empty tag")
+    if not is_admin() and PENDING_REVIEW_TAG in add_tags:
+        abort(400, f"{PENDING_REVIEW_TAG!r} is reserved for admin review")
 
     with SessionLocal() as db:
         images = list(db.scalars(select(Image).where(Image.id.in_(image_ids))))
         if len(images) != len(image_ids):
             abort(404, "one or more images were not found")
+        if not is_admin() and any(PENDING_REVIEW_TAG in (img.tags or []) for img in images):
+            abort(404)
         for img in images:
             existing_tags = {tag.strip().lower() for tag in (img.tags or []) if tag.strip()}
             img.tags = sorted(existing_tags | set(add_tags))
         db.commit()
 
     return jsonify({"updated_ids": image_ids, "added_tags": add_tags})
+
+
+@images_bp.post("/api/images/bulk/approve")
+@admin_required
+def bulk_approve_images():
+    """Publish a batch of images submitted for admin review."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) != {"image_ids"}:
+        abort(400, 'send exactly {"image_ids": [...]}')
+    image_ids = bulk_image_ids(data)
+
+    with SessionLocal() as db:
+        images = list(db.scalars(select(Image).where(Image.id.in_(image_ids))))
+        if len(images) != len(image_ids):
+            abort(404, "one or more images were not found")
+        if any(PENDING_REVIEW_TAG not in (img.tags or []) for img in images):
+            abort(400, "all selected images must be pending review")
+        for img in images:
+            img.tags = [tag for tag in (img.tags or []) if tag != PENDING_REVIEW_TAG]
+        db.commit()
+
+    return jsonify({"approved_ids": image_ids})
 
 
 @images_bp.delete("/api/images/bulk")
@@ -315,6 +352,8 @@ def list_tags():
     """Every tag in use with how many images have it, most used first."""
     tag = func.unnest(Image.tags).label("tag")
     query = select(tag, func.count()).select_from(Image).group_by("tag").order_by(func.count().desc(), "tag")
+    if not is_admin():
+        query = query.where(~Image.tags.contains([PENDING_REVIEW_TAG]))
     with SessionLocal() as db:
         return jsonify([{"tag": t, "count": c} for t, c in db.execute(query)])
 
@@ -323,7 +362,10 @@ def list_tags():
 def list_observing_nights():
     """Each observing night with how many images it has, newest first."""
     query = (
-        select(ObservingSession.night_of, func.count(Image.id))
+        select(
+            ObservingSession.night_of,
+            func.count(Image.id).filter(~Image.tags.contains([PENDING_REVIEW_TAG])),
+        )
         .outerjoin(ObservingSession.images)
         .group_by(ObservingSession.id)
         .order_by(ObservingSession.night_of.desc())

@@ -32,7 +32,8 @@ from sqlalchemy.exc import IntegrityError
 from db.models import User
 from db.session import SessionLocal
 
-ROLES = {"user", "admin"}
+ROLES = {"user", "student", "admin"}
+CONTRIBUTOR_ROLES = {"student", "admin"}
 DEFAULT_REDIRECT_URI = "http://localhost:5173/api/auth/callback"  # through the Vite proxy
 
 bp = Blueprint("auth", __name__)
@@ -108,6 +109,18 @@ def admin_required(view):
             return jsonify({"error": "sign in first"}), 401
         if user.role != "admin":
             return jsonify({"error": "admins only"}), 403
+        return view(*args, **kwargs)
+    return wrapper
+
+
+def contributor_required(view):
+    @wraps(view)
+    def wrapper(*args, **kwargs):
+        user = current_user()
+        if user is None:
+            return jsonify({"error": "sign in first"}), 401
+        if user.role not in CONTRIBUTOR_ROLES:
+            return jsonify({"error": "students and admins only"}), 403
         return view(*args, **kwargs)
     return wrapper
 
@@ -261,11 +274,11 @@ def list_users():
 @bp.patch("/api/users/<int:user_id>")
 @admin_required
 def update_user(user_id):
-    """Change someone's role: {"role": "admin"} or {"role": "user"}"""
+    """Change someone's role to "user", "student", or "admin"."""
     data = request.get_json(silent=True)
     role = data.get("role") if isinstance(data, dict) else None
     if role not in ROLES:
-        return jsonify({"error": 'send {"role": "admin"} or {"role": "user"}'}), 400
+        return jsonify({"error": 'role must be "user", "student", or "admin"'}), 400
     if user_id == g.user.id:
         return jsonify({"error": "you can't change your own role (ask another admin)"}), 400
     with SessionLocal() as db:
@@ -280,7 +293,7 @@ def update_user(user_id):
 @bp.delete("/api/users/<int:user_id>")
 @admin_required
 def delete_user(user_id):
-    """Removes the account and signs them out. They can still sign in again later as a new normal user.
+    """Removes the account and signs them out. They can sign in again later as a normal user.
     Admins can't be deleted directly: change them to "user" first, so removing an admin takes two steps."""
     if user_id == g.user.id:
         return jsonify({"error": "you can't delete yourself"}), 400
@@ -289,7 +302,7 @@ def delete_user(user_id):
         if is_permanent_admin(user):
             return jsonify({"error": f"{user.name} is a permanent admin, so they can't be deleted here"}), 403
         if user.role == "admin":
-            return jsonify({"error": f"{user.name} is an admin. Change their role to User first, then delete them"}), 400
+            return jsonify({"error": f"{user.name} is an admin. Change their role to User or Student first, then delete them"}), 400
         db.delete(user)
         db.commit()
     return "", 204

@@ -7,7 +7,7 @@ from uuid import uuid4
 import pytest
 from PIL import Image as PILImage
 
-from db.models import Image, ObservingSession, SessionJob, User
+from db.models import Image, ObservingSession, PENDING_REVIEW_TAG, SessionJob, User
 from db.session import SessionLocal
 from routes import sessions
 import storage
@@ -27,10 +27,16 @@ def pi_key(monkeypatch):
 @pytest.fixture
 def users():
     with SessionLocal() as db:
+        user = User(
+            email=f"user-{uuid4().hex}@test.edu",
+            name="User",
+            role="user",
+        )
+
         student = User(
             email=f"student-{uuid4().hex}@test.edu",
             name="Student",
-            role="user"
+            role="student"
         )
 
         admin = User(
@@ -39,10 +45,11 @@ def users():
             role="admin"
         )
 
-        db.add_all([student, admin])
+        db.add_all([user, student, admin])
         db.commit()
 
         ids = {
+            "user": user.id,
             "student": student.id,
             "admin": admin.id
         }
@@ -490,8 +497,13 @@ def test_admin_upload_requires_admin(client, users):
     endpoint = f"{URL}/admin-upload"
     assert client.post(endpoint).status_code == 401
 
-    sign_in(client, users["student"])
+    sign_in(client, users["user"])
     assert client.post(endpoint).status_code == 403
+
+    sign_in(client, users["student"])
+    response = client.post(endpoint)
+    assert response.status_code == 400
+    assert "Choose one ZIP archive" in response.get_json()["error"]
 
 
 def test_admin_can_upload_zip_and_generate_thumbnail(client, users, upload_storage, capture_time):
@@ -505,6 +517,7 @@ def test_admin_can_upload_zip_and_generate_thumbnail(client, users, upload_stora
     assert response.status_code == 201, response.get_json()
     body = response.get_json()
     assert body["images_added"] == 1
+    assert body["review_required"] is False
     assert body["low_resolution_images"] == [
         "frame_" + str(int(capture_time.timestamp())) + "_001.jpg"
     ]
@@ -517,6 +530,37 @@ def test_admin_can_upload_zip_and_generate_thumbnail(client, users, upload_stora
         assert image.preview_path and (thumbnail_dir / image.preview_path).exists()
         with zipfile.ZipFile(session_dir / f"session_{image.session_id}.zip") as archive:
             assert image.file_path.split("/")[-1] in archive.namelist()
+
+
+def test_student_uploads_wait_for_admin_approval(client, users, upload_storage, capture_time):
+    sign_in(client, users["student"])
+    response = client.post(
+        f"{URL}/admin-upload",
+        data={"archive": (make_archive(capture_time), "student-images.zip")},
+        content_type="multipart/form-data",
+    )
+
+    assert response.status_code == 201, response.get_json()
+    body = response.get_json()
+    assert body["review_required"] is True
+    assert "admin review" in body["message"]
+    assert body["images_added"] == 1
+    session_id = body["sessions"][0]["session_id"]
+
+    with SessionLocal() as db:
+        image = db.query(Image).filter_by(session_id=session_id).one()
+        assert image.meta["source"] == "student-upload"
+        assert image.tags == [PENDING_REVIEW_TAG]
+        image_id = image.id
+
+    public_results = client.get(f"/api/images?tag={PENDING_REVIEW_TAG}")
+    assert public_results.status_code == 200
+    assert public_results.get_json() == []
+
+    sign_in(client, users["admin"])
+    admin_results = client.get(f"/api/images?tag={PENDING_REVIEW_TAG}")
+    assert admin_results.status_code == 200
+    assert [image["id"] for image in admin_results.get_json()] == [image_id]
 
 
 def test_admin_upload_rejects_non_jpeg_images(client, users, capture_time):

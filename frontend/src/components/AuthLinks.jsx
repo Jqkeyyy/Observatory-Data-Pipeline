@@ -20,6 +20,7 @@ function AuthLinks() {
   return (
     <>
       {user.role === 'admin' && location.pathname !== '/admin.html' && <a id="Admin" href="/admin.html">Admin</a>}
+      {user.role === 'student' && location.pathname !== '/admin.html' && <a id="Sessions" href="/admin.html">Sessions</a>}
       <span style={{ color: 'white' }}>{user.name}</span>
       <a
         id = "SignOut"

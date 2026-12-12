@@ -3,7 +3,8 @@ Sign-in and permissions
 
 People sign in with their Google account. There is no separate sign-up:
 the first time someone signs in, an account is made for them as a normal
-user (student).
+user. User accounts have no contributor or admin privileges; an admin must
+promote an applicant to Student before they can contribute.
 
 Admins (professors) are set on the Admin page.
 
@@ -56,30 +57,34 @@ Who can do what
 ---------------
 
 Anyone, without signing in:
-- Look at images, tags and observing nights
+- Browse published images, tags and observing nights
 
-Signed-in users (students):
-- See scheduled capture sessions
-- Book a capture session (one picture every 60 seconds)
+Users (new accounts):
+- No privileged actions; the public gallery remains viewable
+
+Students (approved contributors):
+- Edit image titles and tags, including Featured
+- Change an image's target, exposure or sharpness
+- Upload ZIP archives containing JPG/JPEG images or individual JPG/JPEG images
+- See session schedules and download past session archives; pending-review images are excluded from their downloads
+- Student uploads are tagged `pending-review` and hidden from public browsing until an admin approves them
+- Cannot delete images, manage users, or create/cancel capture sessions
 
 Admins (professors):
-- Everything students can do
-- Edit image titles
-- Add or remove tags
-- Change an image's target, exposure or sharpness
-- Delete images
-- Pick a different capture interval (30 seconds at the fastest)
-- Cancel capture sessions
-- Make someone an admin or a normal user, and delete accounts
+- Everything Students can do
+- Approve or delete pending uploads, including bulk actions from the Gallery
+- Delete published images
+- Pick a different capture interval (30 seconds at the fastest) and schedule or cancel capture sessions
+- Make someone a Student or Admin, restore User access, or delete accounts
 - Check the PostgreSQL database size
-- Upload ZIP archives containing JPG/JPEG images or individual JPG/JPEG images; previews are generated automatically, and images below 960x540-equivalent resolution trigger a non-blocking warning
+- Upload ZIP archives or individual JPG/JPEG images that are published immediately; previews are generated automatically, and low-resolution images trigger a warning
 
 The Pi:
 - Gets its jobs and uploads pictures using PI_API_KEY, not Google sign-in
 
 On the Admin page:
 - You can't change your own role, or a permanent admin's.
-- To delete an admin, change them to a normal user first.
+- To delete an admin, change them to User or Student first.
 - A deleted person can sign in again later as a normal user.
 
 
@@ -109,10 +114,11 @@ Frontend:
 A user looks like:
     { id, email, name, picture_url, role, permanent_admin,
       created_at, last_login_at }
-role is "user" or "admin".
+role is "user", "student", or "admin".
 
 Backend: put one of these above a route.
     @login_required    anyone signed in
+    @contributor_required students and admins
     @admin_required    admins only
     @pi_required       only the Pi
 

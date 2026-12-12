@@ -8,7 +8,7 @@ from uuid import uuid4
 import pytest
 from PIL import Image as PILImage
 
-from db.models import Image, ObservingSession, SessionJob, Target, User
+from db.models import Image, ObservingSession, PENDING_REVIEW_TAG, SessionJob, Target, User
 from db.session import SessionLocal
 from storage import THUMBNAILS_DIR, session_zip
 
@@ -32,13 +32,14 @@ def far_future_night():
 
 @pytest.fixture
 def users():
-    """A student and an admin."""
+    """An unapproved user, a student contributor, and an admin."""
     with SessionLocal() as db:
-        student = User(email=f"student-{uuid4().hex}@test.edu", name="Student", role="user")
+        user = User(email=f"user-{uuid4().hex}@test.edu", name="User", role="user")
+        student = User(email=f"student-{uuid4().hex}@test.edu", name="Student", role="student")
         admin = User(email=f"admin-{uuid4().hex}@test.edu", name="Admin", role="admin")
-        db.add_all([student, admin])
+        db.add_all([user, student, admin])
         db.commit()
-        ids = {"student": student.id, "admin": admin.id}
+        ids = {"user": user.id, "student": student.id, "admin": admin.id}
     yield ids
     with SessionLocal() as db:
         for user_id in ids.values():
@@ -130,6 +131,9 @@ def test_pi_with_key_can_poll_ack_and_upload(client, users, cleanup_jobs):
 
 def test_job_list_needs_sign_in(client, users):
     assert client.get("/api/sessions/jobs").status_code == 401
+    sign_in(client, users["user"])
+    assert client.get("/api/sessions/jobs").status_code == 403
+
     sign_in(client, users["student"])
     assert client.get("/api/sessions/jobs").status_code == 200
     assert client.get("/api/sessions/jobs?status=nonsense").status_code == 400
@@ -137,6 +141,9 @@ def test_job_list_needs_sign_in(client, users):
 
 def test_only_admins_create_jobs(client, users, cleanup_jobs):
     assert client.post("/api/sessions/jobs", json=job_payload()).status_code == 401
+
+    sign_in(client, users["user"])
+    assert client.post("/api/sessions/jobs", json=job_payload()).status_code == 403
 
     sign_in(client, users["student"])
     assert client.post("/api/sessions/jobs", json=job_payload()).status_code == 403
@@ -175,15 +182,32 @@ def test_editing_images_needs_sign_in(client, image_id):
     assert client.patch(f"/api/images/{image_id}", json={"title": "New title"}).status_code == 401
 
 
-def test_student_cannot_edit_image_title_or_tags(client, users, image_id):
-    sign_in(client, users["student"])
+def test_unapproved_user_cannot_edit_images(client, users, image_id):
+    sign_in(client, users["user"])
     assert client.patch(f"/api/images/{image_id}", json={"title": "A clearer title"}).status_code == 403
     assert client.patch(f"/api/images/{image_id}", json={"tags": ["moon", "clouds"]}).status_code == 403
     assert client.patch(f"/api/images/{image_id}", json={"title": "A title", "tags": []}).status_code == 403
     assert client.patch(f"/api/images/{image_id}", json={"sharpness": 0.5}).status_code == 403
 
 
-def test_only_admins_can_bulk_add_tags(client, users, night_of_images):
+def test_student_can_edit_images_but_not_set_review_tag(client, users, image_id):
+    sign_in(client, users["student"])
+    response = client.patch(
+        f"/api/images/{image_id}",
+        json={"title": "Student title", "tags": ["moon", "featured"], "sharpness": 0.5},
+    )
+    assert response.status_code == 200
+    assert response.get_json()["title"] == "Student title"
+    assert response.get_json()["tags"] == ["featured", "moon"]
+
+    reserved_tag = client.patch(
+        f"/api/images/{image_id}",
+        json={"tags": ["pending-review"]},
+    )
+    assert reserved_tag.status_code == 400
+
+
+def test_students_and_admins_can_bulk_add_tags_but_users_cannot(client, users, night_of_images):
     night = date.fromisoformat(night_of_images)
     with SessionLocal() as db:
         image_ids = [
@@ -198,8 +222,18 @@ def test_only_admins_can_bulk_add_tags(client, users, night_of_images):
     assert len(image_ids) == 2
     payload = {"image_ids": image_ids, "add_tags": ["Featured"]}
     assert client.patch("/api/images/bulk", json=payload).status_code == 401
-    sign_in(client, users["student"])
+    sign_in(client, users["user"])
     assert client.patch("/api/images/bulk", json=payload).status_code == 403
+
+    sign_in(client, users["student"])
+    student_response = client.patch("/api/images/bulk", json=payload)
+    assert student_response.status_code == 200
+    assert student_response.get_json()["updated_ids"] == image_ids
+    reserved_tag = client.patch(
+        "/api/images/bulk",
+        json={"image_ids": image_ids, "add_tags": [PENDING_REVIEW_TAG]},
+    )
+    assert reserved_tag.status_code == 400
 
     sign_in(client, users["admin"])
     response = client.patch("/api/images/bulk", json=payload)
@@ -207,6 +241,59 @@ def test_only_admins_can_bulk_add_tags(client, users, night_of_images):
     assert response.get_json()["updated_ids"] == image_ids
     with SessionLocal() as db:
         assert all("featured" in db.get(Image, image_id).tags for image_id in image_ids)
+
+
+def test_pending_images_are_hidden_until_admin_approves_them(client, users, night_of_images, image_id):
+    night = date.fromisoformat(night_of_images)
+    with SessionLocal() as db:
+        observing_session = db.query(ObservingSession).filter_by(night_of=night).one()
+        pending = Image(
+            session_id=observing_session.id,
+            file_path=f"images/pending_{uuid4().hex}.jpg",
+            captured_at=datetime.combine(night, datetime.min.time(), timezone.utc),
+            tags=[PENDING_REVIEW_TAG, "featured"],
+        )
+        db.add(pending)
+        db.commit()
+        pending_id = pending.id
+
+    hidden = client.get(f"/api/images?tag={PENDING_REVIEW_TAG}")
+    assert hidden.status_code == 200
+    assert hidden.get_json() == []
+    assert hidden.headers["X-Total-Count"] == "0"
+    assert client.get(f"/api/images/{pending_id}").status_code == 404
+    assert client.get(f"/api/images/{pending_id}/thumbnail").status_code == 404
+    assert client.get(f"/api/images/{pending_id}/original").status_code == 404
+    public_tags = {entry["tag"] for entry in client.get("/api/tags").get_json()}
+    assert PENDING_REVIEW_TAG not in public_tags
+
+    sign_in(client, users["student"])
+    assert client.get(f"/api/images/{pending_id}").status_code == 404
+    assert client.post("/api/images/bulk/approve", json={"image_ids": [pending_id]}).status_code == 403
+
+    sign_in(client, users["admin"])
+    visible = client.get(f"/api/images?tag={PENDING_REVIEW_TAG}")
+    assert visible.status_code == 200
+    assert [image["id"] for image in visible.get_json()] == [pending_id]
+    admin_tags = {entry["tag"] for entry in client.get("/api/tags").get_json()}
+    assert PENDING_REVIEW_TAG in admin_tags
+
+    mixed = client.post(
+        "/api/images/bulk/approve",
+        json={"image_ids": [pending_id, image_id]},
+    )
+    assert mixed.status_code == 400
+    with SessionLocal() as db:
+        assert PENDING_REVIEW_TAG in db.get(Image, pending_id).tags
+
+    approved = client.post("/api/images/bulk/approve", json={"image_ids": [pending_id]})
+    assert approved.status_code == 200
+    assert approved.get_json()["approved_ids"] == [pending_id]
+    client.post("/api/auth/logout")
+
+    published = client.get(f"/api/images/{pending_id}")
+    assert published.status_code == 200
+    assert PENDING_REVIEW_TAG not in published.get_json()["tags"]
 
 
 def test_admin_bulk_delete_validates_all_images_before_deleting(client, users, night_of_images):
@@ -223,6 +310,8 @@ def test_admin_bulk_delete_validates_all_images_before_deleting(client, users, n
 
     assert len(image_ids) == 2
     sign_in(client, users["student"])
+    assert client.delete("/api/images/bulk", json={"image_ids": image_ids}).status_code == 403
+    sign_in(client, users["user"])
     assert client.delete("/api/images/bulk", json={"image_ids": image_ids}).status_code == 403
 
     sign_in(client, users["admin"])
@@ -271,6 +360,8 @@ def test_only_admins_delete_images(client, users, image_id):
     assert client.delete(f"/api/images/{image_id}").status_code == 401
     sign_in(client, users["student"])
     assert client.delete(f"/api/images/{image_id}").status_code == 403
+    sign_in(client, users["user"])
+    assert client.delete(f"/api/images/{image_id}").status_code == 403
 
     sign_in(client, users["admin"])
     assert client.delete(f"/api/images/{image_id}").status_code == 204
@@ -286,8 +377,15 @@ def test_only_admins_manage_users(client, users):
     sign_in(client, users["student"])
     assert client.get("/api/users").status_code == 403
     assert client.patch(f"/api/users/{users['admin']}", json={"role": "user"}).status_code == 403
+    sign_in(client, users["user"])
+    assert client.get("/api/users").status_code == 403
+
     sign_in(client, users["admin"])
     assert client.get("/api/users").status_code == 200
+    promoted = client.patch(f"/api/users/{users['user']}", json={"role": "student"})
+    assert promoted.status_code == 200
+    assert promoted.get_json()["role"] == "student"
+    assert client.patch(f"/api/users/{users['user']}", json={"role": "applicant"}).status_code == 400
 
 
 def test_database_size_is_admin_only(client, users):
@@ -295,6 +393,8 @@ def test_database_size_is_admin_only(client, users):
     assert client.get(endpoint).status_code == 401
 
     sign_in(client, users["student"])
+    assert client.get(endpoint).status_code == 403
+    sign_in(client, users["user"])
     assert client.get(endpoint).status_code == 403
 
     sign_in(client, users["admin"])

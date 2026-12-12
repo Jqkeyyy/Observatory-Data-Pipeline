@@ -39,6 +39,17 @@
   line-height: 1.45;
 }
 
+.student-upload {
+  width: min(100%, 1920px);
+  align-self: center;
+  box-sizing: border-box;
+  padding: 10px clamp(20px, 3vw, 48px) 0;
+}
+
+.student-upload .archive-upload {
+  width: 100%;
+}
+
 .archive-layout {
   flex: 1;
   width: min(100%, 1920px);
@@ -872,7 +883,10 @@ dialog .modal-top .download
 /*tablets or phones */
 @media (max-width: 820px) 
 {
- 
+  .student-upload {
+    padding: 8px 18px 0;
+  }
+
   .archive-layout 
   {
     grid-template-columns: minmax(0, 1fr);

@@ -1,6 +1,7 @@
 export { default as ArchiveUpload } from './admin/ArchiveUpload'
 export { default as DatabaseStorage } from './admin/DatabaseStorage'
 export { default as JobQueue } from './admin/JobQueue'
+export { default as PendingReviewCount } from './admin/PendingReviewCount'
 export { default as ScheduleSession } from './admin/ScheduelSession'
 export { default as UsersTable } from './admin/UsersTable'
 export { default as Footer } from './Footer'
