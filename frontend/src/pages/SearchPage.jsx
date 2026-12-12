@@ -498,94 +498,100 @@ function Search() {
   }
 
   return (
-    <>
+    <div className="search-page">
       <Navbar />
 
-      <div className="archive-layout">
+      <div className={`archive-layout${filtersOpen ? ' filters-open' : ' filters-collapsed'}`}>
         <aside className={`controls${filtersOpen ? '' : ' is-collapsed'}`}>
           <button
             type="button"
-            className="filter-toggle secondary"
+            className="filter-toggle"
             aria-expanded={filtersOpen}
-            onClick={() => setFiltersOpen(!filtersOpen)}
+            aria-controls="search-filter-options"
+            aria-label={filtersOpen ? 'Hide search filters' : 'Show search filters'}
+            onClick={() => setFiltersOpen((open) => !open)}
           >
-            {filtersOpen ? 'Hide filters' : 'Show filters'}
+            <svg className="filter-toggle-icon" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 6h6m4 0h6M4 12h2m4 0h10M4 18h10m4 0h2" />
+              <circle cx="12" cy="6" r="2" />
+              <circle cx="8" cy="12" r="2" />
+              <circle cx="16" cy="18" r="2" />
+            </svg>
+            <span className="filter-toggle-label">Filters</span>
+            <svg
+              className={`filter-toggle-chevron${filtersOpen ? ' is-open' : ''}`}
+              viewBox="0 0 16 16"
+              aria-hidden="true"
+            >
+              <path d="m3.5 6 4.5 4 4.5-4" />
+            </svg>
           </button>
-          <div className="filter-group">
-            <label htmlFor="keywordSearch">Keyword</label>
-            <input
-              id="keywordSearch"
-              type="search"
-              placeholder="Search by keyword"
-              value={keywordInput}
-              onChange={(e) => setKeywordInput(e.target.value)}
-              onKeyDown={(e) => 
-                {
-                if (e.key === 'Enter') 
-                  {
+          <div className="filter-options" id="search-filter-options">
+            <div className="filter-group">
+              <label htmlFor="keywordSearch">Keyword</label>
+              <input
+                id="keywordSearch"
+                type="search"
+                placeholder="Search by keyword"
+                value={keywordInput}
+                onChange={(e) => setKeywordInput(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    applySearch()
+                    setFiltersOpen(false)
+                  }
+                }}
+              />
+            </div>
+
+            <div className="filter-group">
+              <label htmlFor="startDate">Start Date</label>
+              <input
+                type="date"
+                id="startDate"
+                value={startDateInput}
+                onChange={(e) => setStartDateInput(e.target.value)}
+              />
+            </div>
+
+            <div className="filter-group">
+              <label htmlFor="endDate">End Date</label>
+              <input
+                type="date"
+                id="endDate"
+                value={endDateInput}
+                onChange={(e) => setEndDateInput(e.target.value)}
+              />
+            </div>
+
+            <ScrollableTagList
+              options={tags}
+              selectedTags={tagsInput}
+              onChange={(nextTags) => {
+                setTagsInput(nextTags)
+                applySearch(nextTags)
+              }}
+              labelMap={labelMap}
+              maxHeight={320}
+            />
+
+            <div className="filter-actions">
+              <button
+                type="button"
+                onClick={() => {
                   applySearch()
                   setFiltersOpen(false)
-                  }
-                }
-              }
-
-            />
-          </div>
-
-          <div className="filter-group">
-            <label htmlFor="startDate">Start Date</label>
-            <input
-              type="date"
-              id="startDate"
-              value={startDateInput}
-              onChange={(e) => setStartDateInput(e.target.value)}
-            />
-          </div>
-
-          <div className="filter-group">
-            <label htmlFor="endDate">End Date</label>
-            <input
-              type="date"
-              id="endDate"
-              value={endDateInput}
-              onChange={(e) => setEndDateInput(e.target.value)}
-            />
-          </div>
-
-          <ScrollableTagList
-            options={tags}
-            selectedTags={tagsInput}
-            onChange={(nextTags) => {
-              setTagsInput(nextTags)
-              applySearch(nextTags)
-            }}
-            labelMap={labelMap}
-            maxHeight={320}
-          />
-
-          <div className="filter-actions">
-            <button
-              type="button"
-              onClick={() => 
-                {
-                applySearch()
-                setFiltersOpen(false)   
                 }}
-            >
-              Search
-            </button>
+              >
+                Search
+              </button>
 
-            <button type="button" className="secondary" onClick={clearAllFilters}>Reset</button>
+              <button type="button" className="secondary" onClick={clearAllFilters}>Reset</button>
+            </div>
           </div>
         </aside>
 
         <main className="archive-main">
-          <div className="results-meta">
-            {searchError
-              ? <span className="tag-error" role="alert">{searchError}</span>
-              : <span>{total} image{total === 1 ? '' : 's'}</span>}
-          </div>
-
           <ul className="results">
             {pageImages.map((image) => (
               <li key={image.id ?? image.url}>
@@ -600,19 +606,27 @@ function Search() {
             ))}
           </ul>
 
-          <div className="pager">
-            <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>Prev</button>
-            {pageNumbers.map((number) => (
-              <button type="button" key={number} className={number === page ? 'on' : ''} onClick={() => setPage(number)}>
-                {number + 1}
-              </button>
-            ))}
-            <button type="button" disabled={page >= totalPages - 1} onClick={() => setPage(page + 1)}>Next</button>
+          <div className="results-footer">
+            <div className="results-meta">
+              {searchError
+                ? <span className="tag-error" role="alert">{searchError}</span>
+                : <span>{total} image{total === 1 ? '' : 's'}</span>}
+            </div>
+
+            <div className="pager">
+              <button type="button" disabled={page === 0} onClick={() => setPage(page - 1)}>Prev</button>
+              {pageNumbers.map((number) => (
+                <button type="button" key={number} className={number === page ? 'on' : ''} onClick={() => setPage(number)}>
+                  {number + 1}
+                </button>
+              ))}
+              <button type="button" disabled={page >= totalPages - 1} onClick={() => setPage(page + 1)}>Next</button>
+            </div>
           </div>
         </main>
       </div>
 
-<dialog ref={dialog} onClick={() => dialog.current.close()}>
+      <dialog ref={dialog} onClick={() => dialog.current.close()}>
         {big && (
             <div className="modal-content" onClick={(e) => e.stopPropagation()}>
             <div className="modal-top">
@@ -726,7 +740,7 @@ function Search() {
         )}
       </dialog>
       <Footer />
-    </>
+    </div>
   )
 }
 

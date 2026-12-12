@@ -36,11 +36,17 @@
   gap: 24px;
 }
 
-.nav-links a 
-{
+.nav-links a,
+.nav-links > span {
+  font-family: var(--sans);
+  font-size: 0.9rem;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.nav-links a {
   color: white;
   text-decoration: none;
-  font-weight: 500;
   transition: transform 0.25s ease, color 0.25s ease;
 }
 
