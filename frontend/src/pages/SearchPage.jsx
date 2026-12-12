@@ -660,6 +660,11 @@ function Search() {
     <div className="search-page">
       <Navbar />
 
+      <header className="archive-heading">
+        <h1>Observatory Gallery</h1>
+        <p>Browse and filter telescope observations from the archive.</p>
+      </header>
+
       <div className={`archive-layout${filtersOpen ? ' filters-open' : ' filters-collapsed'}`}>
         <aside className={`controls${filtersOpen ? '' : ' is-collapsed'}`}>
           <button

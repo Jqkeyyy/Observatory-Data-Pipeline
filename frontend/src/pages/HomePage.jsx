@@ -116,7 +116,7 @@ function HomePage() {
               Explore UW Whitewater's campus observatory activities and telescope observations.
             </p>
             <a className="home-hero-cta" href="/search.html">
-              Explore Archive
+              Explore Gallery
               <span aria-hidden="true">→</span>
             </a>
           </div>

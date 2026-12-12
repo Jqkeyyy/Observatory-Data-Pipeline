@@ -15,6 +15,30 @@
   --selection-glow: rgba(54, 216, 230, 0.52);
 }
 
+.archive-heading {
+  width: min(100%, 1920px);
+  align-self: center;
+  box-sizing: border-box;
+  padding: 4px clamp(20px, 3vw, 48px) 0;
+}
+
+.archive-heading h1 {
+  margin: 0;
+  color: var(--text-h);
+  font-family: var(--heading);
+  font-size: clamp(1.65rem, 2.4vw, 2rem);
+  font-weight: 550;
+  letter-spacing: -0.055em;
+  line-height: 1.15;
+}
+
+.archive-heading p {
+  margin: 5px 0 0;
+  color: var(--text);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
 .archive-layout {
   flex: 1;
   width: min(100%, 1920px);
@@ -854,6 +878,10 @@ dialog .modal-top .download
     grid-template-columns: minmax(0, 1fr);
     row-gap: 10px;
     padding: 12px 18px 24px;
+  }
+
+  .archive-heading {
+    padding: 8px 18px 0;
   }
 
   .archive-layout.filters-collapsed {

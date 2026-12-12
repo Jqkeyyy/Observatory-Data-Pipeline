@@ -8,7 +8,7 @@ function Navbar() {
     <nav className="navbar" aria-label="Main navigation">
       <div className="nav-links">
         {!isHomePage && <a id="Home" href="/">Home</a>}
-        {location.pathname !== '/search.html' && <a id="Search" href="/search.html">Search</a>}
+        {location.pathname !== '/search.html' && <a id="Gallery" href="/search.html">Gallery</a>}
         <AuthLinks />
       </div>
     </nav>
