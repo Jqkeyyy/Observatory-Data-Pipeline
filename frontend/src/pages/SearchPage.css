@@ -15,27 +15,6 @@
   --selection-glow: rgba(54, 216, 230, 0.52);
 }
 
-.search-page .navbar {
-  flex: 0 0 auto;
-  justify-content: flex-end;
-  padding: 14px clamp(18px, 3vw, 48px);
-  border-bottom: 0;
-  background: #080b11;
-  box-shadow: none;
-  backdrop-filter: none;
-}
-
-.search-page .nav-logo,
-.search-page .nav-links a#Search {
-  display: none;
-}
-
-.search-page .nav-links {
-  width: auto;
-  justify-content: flex-end;
-  gap: clamp(16px, 2vw, 28px);
-}
-
 .archive-layout {
   flex: 1;
   width: min(100%, 1920px);
@@ -576,6 +555,12 @@
 .results button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -3px;
+}
+
+@media (min-width: 821px) {
+  .archive-layout.filters-collapsed .results {
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  }
 }
 
 .pager {

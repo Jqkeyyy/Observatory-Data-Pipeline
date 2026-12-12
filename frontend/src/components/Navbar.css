@@ -1,39 +1,20 @@
-.navbar 
-{
+.navbar {
   display: flex;
-  justify-content: space-between;
+  justify-content: flex-end;
   align-items: center;
-  padding: 20px 40px;
-  background: rgba(10, 14, 22, 0.72);
-  backdrop-filter: blur(6px);
+  padding: clamp(18px, 2.4vw, 30px) clamp(24px, 5vw, 80px);
+  background: linear-gradient(180deg, rgba(4, 7, 13, 0.56), transparent);
   width: 100%;
   box-sizing: border-box;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+  box-shadow: none;
+  backdrop-filter: none;
 }
 
-.nav-logo 
-{
+.nav-links {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 1.4rem;
-  color: var(--text-h);
-  font-weight: 600;
-  text-decoration: none;
-}
-
-.nav-logo-img 
-{
-  height: 45px;
-  width: auto;
-  padding-right: 15px;
-}
-
-.nav-links 
-{
-  display: flex;
-  align-items: center;
-  gap: 24px;
+  justify-content: flex-end;
+  gap: clamp(16px, 2vw, 28px);
 }
 
 .nav-links a,
@@ -45,69 +26,66 @@
 }
 
 .nav-links a {
-  color: white;
+  color: rgba(255, 255, 255, 0.92);
   text-decoration: none;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
   transition: transform 0.25s ease, color 0.25s ease;
 }
 
 .nav-links a:hover,
-.nav-links a:focus-visible 
-{
+.nav-links a:focus-visible {
   transform: scale(1.06);
   color: var(--accent);
 }
 
-@media (max-width: 720px) 
-{
-  .navbar 
-  {
-    padding: 12px 16px;
+.nav-links a#signIn {
+  padding: 9px 17px;
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  border-radius: 999px;
+  background: rgba(8, 11, 17, 0.28);
+  text-shadow: none;
+  backdrop-filter: blur(10px);
+}
+
+.nav-links a#signIn:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+@media (max-width: 760px) {
+  .navbar {
+    padding: 18px 22px;
     flex-wrap: wrap;
-    justify-content: center;
-    row-gap: 8px;
+    justify-content: flex-end;
+    row-gap: 4px;
   }
 
-  .nav-logo 
-  {
-    font-size: 1.15rem;
-  }
-
-  .nav-logo-img 
-  {
-    height: 36px;
-    padding-right: 6px;
-  }
-
-  .nav-links 
-  {
+  .nav-links {
     width: 100%;
-    justify-content: center;
+    justify-content: flex-end;
     flex-wrap: wrap;
-    gap: 6px 16px;
-    font-size: 0.95rem;
+    gap: 4px 18px;
+    font-size: 0.9rem;
   }
 
-  .nav-links > * 
-  {
+  .nav-links > * {
     white-space: nowrap;
   }
 
-  .nav-links a 
-  {
-    padding: 8px 4px;
+  .nav-links a {
+    padding: 6px 0;
+  }
+
+  .nav-links a#signIn {
+    padding: 7px 14px;
   }
 }
 
-@media (max-width: 400px) 
-{
-  .nav-logo 
-  {
-    font-size: 1rem;
+@media (max-width: 420px) {
+  .navbar {
+    padding: 16px 18px;
   }
 
-  .nav-links 
-  {
+  .nav-links {
     gap: 4px 12px;
-    font-size: 0.9rem;
   }
 }

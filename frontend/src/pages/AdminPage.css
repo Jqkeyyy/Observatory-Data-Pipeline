@@ -9,25 +9,6 @@
   text-align: left;
 }
 
-#admin .navbar {
-  justify-content: flex-end;
-  padding: 14px clamp(18px, 3vw, 48px);
-  background: #080b11;
-  box-shadow: none;
-  backdrop-filter: none;
-}
-
-#admin .nav-logo,
-#admin .nav-links a#Admin {
-  display: none;
-}
-
-#admin .nav-links {
-  width: auto;
-  justify-content: flex-end;
-  gap: clamp(16px, 2vw, 28px);
-}
-
 .admin-content {
   --line: rgba(255, 255, 255, 0.14);
   max-width: 1320px;

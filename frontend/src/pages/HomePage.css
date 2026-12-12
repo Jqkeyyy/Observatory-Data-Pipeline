@@ -12,41 +12,6 @@
   top: 0;
   left: 0;
   z-index: 3;
-  justify-content: flex-end;
-  padding: clamp(18px, 2.4vw, 30px) clamp(24px, 5vw, 80px);
-  background: linear-gradient(180deg, rgba(4, 7, 13, 0.56), transparent);
-  box-shadow: none;
-  backdrop-filter: none;
-}
-
-.home-page .nav-logo {
-  display: none;
-}
-
-.home-page .nav-links a#Home {
-  display: none;
-}
-
-.home-page .nav-links {
-  gap: clamp(16px, 2vw, 28px);
-}
-
-.home-page .nav-links a {
-  color: rgba(255, 255, 255, 0.92);
-  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.6);
-}
-
-.home-page .nav-links a#signIn {
-  padding: 9px 17px;
-  border: 1px solid rgba(255, 255, 255, 0.62);
-  border-radius: 999px;
-  background: rgba(8, 11, 17, 0.28);
-  text-shadow: none;
-  backdrop-filter: blur(10px);
-}
-
-.home-page .nav-links a#signIn:hover {
-  background: rgba(255, 255, 255, 0.16);
 }
 
 .home-main {
@@ -325,32 +290,6 @@
 }
 
 @media (max-width: 760px) {
-  .home-page .navbar {
-    padding: 18px 22px;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    row-gap: 4px;
-  }
-
-  .home-page .nav-links {
-    width: 100%;
-    justify-content: flex-end;
-    gap: 4px 18px;
-    font-size: 0.9rem;
-  }
-
-  .home-page .nav-links > * {
-    white-space: nowrap;
-  }
-
-  .home-page .nav-links a {
-    padding: 6px 0;
-  }
-
-  .home-page .nav-links a#signIn {
-    padding: 7px 14px;
-  }
-
   .home-hero-media::after {
     background:
       linear-gradient(180deg, rgba(5, 8, 14, 0.42), transparent 34%, rgba(5, 8, 14, 0.76) 100%),
@@ -387,10 +326,6 @@
 }
 
 @media (max-width: 420px) {
-  .home-page .navbar {
-    padding: 16px 18px;
-  }
-
   .home-hero-content {
     padding: 126px 22px 132px;
   }
