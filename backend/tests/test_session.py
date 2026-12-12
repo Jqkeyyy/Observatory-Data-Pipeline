@@ -2,14 +2,16 @@
 import io
 import zipfile
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from PIL import Image as PILImage
+from flask import g
 
 from db.models import Image, ObservingSession, PENDING_REVIEW_TAG, SessionJob, User
 from db.session import SessionLocal
-from routes import sessions
+from routes import images, sessions
 import storage
 
 
@@ -503,6 +505,129 @@ def make_archive(taken):
     return archive
 
 
+@pytest.fixture
+def contributor_without_database(client, monkeypatch, tmp_path):
+    def current_user():
+        g.user = SimpleNamespace(role="student")
+        return g.user
+
+    monkeypatch.setattr("auth.current_user", current_user)
+    monkeypatch.setattr(sessions, "DATA_DIR", tmp_path)
+    sign_in(client, uuid4().int)
+    return client
+
+
+def small_jpeg():
+    picture = io.BytesIO()
+    PILImage.new("RGB", (16, 9)).save(picture, "JPEG")
+    return picture.getvalue()
+
+
+def zip_of_images(count):
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+        for index in range(count):
+            zf.writestr(f"picture_{index}.jpg", small_jpeg())
+    archive.seek(0)
+    return archive
+
+
+def test_contributor_zip_image_count_boundary(contributor_without_database, monkeypatch):
+    client = contributor_without_database
+    stored = []
+
+    def store(pictures, **_kwargs):
+        stored.append(len(pictures))
+        return [{
+            "session_id": 1,
+            "night_of": datetime(2026, 1, 1).date(),
+            "images_added": len(pictures),
+            "low_resolution_images": [],
+        }]
+
+    monkeypatch.setattr(sessions, "store_pictures_by_night", store)
+    accepted = client.post(
+        f"{URL}/admin-upload",
+        data={"archive": (zip_of_images(100), "images.zip")},
+    )
+    rejected = client.post(
+        f"{URL}/admin-upload",
+        data={"archive": (zip_of_images(101), "images.zip")},
+    )
+    assert accepted.status_code == 201
+    assert rejected.status_code == 413
+    assert stored == [100]
+
+
+def test_contributor_individual_image_count_boundary(contributor_without_database, monkeypatch):
+    client = contributor_without_database
+    stored = []
+
+    def store(pictures, **_kwargs):
+        stored.append(len(pictures))
+        return [{
+            "session_id": 1,
+            "night_of": datetime(2026, 1, 1).date(),
+            "images_added": len(pictures),
+            "low_resolution_images": [],
+        }]
+
+    monkeypatch.setattr(sessions, "store_pictures_by_night", store)
+
+    def upload(count):
+        return client.post(f"{URL}/admin-upload", data={
+            "fallback_captured_at": "2026-01-01T04:00:00",
+            "images": [(io.BytesIO(small_jpeg()), f"picture_{i}.jpg") for i in range(count)],
+        })
+
+    assert upload(100).status_code == 201
+    assert upload(101).status_code == 413
+    assert stored == [100]
+
+
+def test_contributor_upload_rejects_expanded_zip_and_oversized_images(
+    contributor_without_database, monkeypatch
+):
+    client = contributor_without_database
+    monkeypatch.setattr(sessions, "MAX_UPLOAD_BYTES", len(small_jpeg()))
+    response = client.post(
+        f"{URL}/admin-upload",
+        data={"archive": (zip_of_images(2), "images.zip")},
+    )
+    assert response.status_code == 413
+    assert "Expanded" in response.get_json()["error"]
+
+    monkeypatch.setattr(sessions, "MAX_IMAGE_BYTES", len(small_jpeg()) - 1)
+    response = client.post(
+        f"{URL}/admin-upload",
+        data={"archive": (zip_of_images(1), "images.zip")},
+    )
+    assert response.status_code == 413
+    assert "image" in response.get_json()["error"].lower()
+
+
+def test_contributor_upload_rejects_excessive_pixels(contributor_without_database, monkeypatch):
+    monkeypatch.setattr(sessions, "MAX_IMAGE_PIXELS", 100)
+    response = contributor_without_database.post(
+        f"{URL}/admin-upload",
+        data={"archive": (zip_of_images(1), "images.zip")},
+    )
+    assert response.status_code == 413
+    assert "megapixel" in response.get_json()["error"]
+
+
+def test_contributor_upload_request_size_and_rate_limits(contributor_without_database, monkeypatch):
+    monkeypatch.setattr("server.MAX_UPLOAD_BYTES", 100)
+    response = contributor_without_database.post(
+        f"{URL}/admin-upload",
+        data={"archive": (zip_of_images(1), "images.zip")},
+    )
+    assert response.status_code == 413
+    for _ in range(4):
+        assert contributor_without_database.post(f"{URL}/admin-upload").status_code == 400
+    assert contributor_without_database.post(f"{URL}/admin-upload").status_code == 429
+
+
 
 
 def test_upload_images(
@@ -619,6 +744,121 @@ def test_student_uploads_wait_for_admin_approval(client, users, upload_storage, 
     admin_results = client.get(f"/api/images?tag={PENDING_REVIEW_TAG}")
     assert admin_results.status_code == 200
     assert [image["id"] for image in admin_results.get_json()] == [image_id]
+
+
+@pytest.mark.parametrize("source", ["student-upload", "admin-upload"])
+def test_upload_thumbnail_names_are_unique_per_night_and_filename(monkeypatch, upload_storage, source):
+    class FakeDatabase:
+        def __init__(self):
+            self.images = []
+            self.session = None
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def execute(self, *args):
+            pass
+
+        def scalar(self, *args):
+            return None
+
+        def add(self, obj):
+            if isinstance(obj, ObservingSession):
+                self.session = obj
+            else:
+                self.images.append(obj)
+
+        def flush(self):
+            self.session.id = len(databases) + 1
+
+        def commit(self):
+            databases.append(self)
+
+    databases = []
+    monkeypatch.setattr(sessions, "SessionLocal", FakeDatabase)
+    _, thumbnail_dir = upload_storage
+    taken = datetime(2200, 1, 1, 4, tzinfo=timezone.utc)
+
+    def picture(name, color, when):
+        data = io.BytesIO()
+        PILImage.new("RGB", (32, 18), color).save(data, "JPEG")
+        return name, when, lambda: data.getvalue()
+
+    sessions.store_night_pictures([picture("IMG.0001.jpg", "red", taken)], source_name=source)
+    original = databases[0].images[0].preview_path
+    before = (thumbnail_dir / original).read_bytes()
+    later = taken + timedelta(days=1)
+    sessions.store_night_pictures(
+        [picture("IMG.0001.jpg", "blue", later), picture("IMG.0002.jpg", "green", later)],
+        source_name=source,
+    )
+    later_paths = [image.preview_path for image in databases[1].images]
+    assert len({original, *later_paths}) == 3
+    assert (thumbnail_dir / original).read_bytes() == before
+
+
+def test_student_thumbnails_do_not_overwrite_published_images(
+    client, users, upload_storage, capture_time, monkeypatch
+):
+    _, thumbnail_dir = upload_storage
+    monkeypatch.setattr(images, "THUMBNAILS_DIR", thumbnail_dir)
+    next_time = capture_time + timedelta(days=1)
+    next_night = storage.night_of(next_time)
+    with SessionLocal() as db:
+        assert db.query(ObservingSession).filter_by(night_of=next_night).first() is None
+
+    def upload(taken, pictures):
+        files = []
+        for filename, color in pictures:
+            data = io.BytesIO()
+            PILImage.new("RGB", (32, 18), color).save(data, "JPEG")
+            data.seek(0)
+            files.append((data, filename))
+        return client.post(
+            f"{URL}/admin-upload",
+            data={"images": files, "fallback_captured_at": taken.isoformat()},
+            content_type="multipart/form-data",
+        )
+
+    try:
+        sign_in(client, users["student"])
+        first = upload(capture_time, [("IMG.0001.jpg", "red")])
+        assert first.status_code == 201, first.get_json()
+        with SessionLocal() as db:
+            image = db.query(Image).filter_by(session_id=first.get_json()["sessions"][0]["session_id"]).one()
+            image.tags = []
+            image_id = image.id
+            db.commit()
+
+        with client.session_transaction() as session:
+            session.clear()
+        before = client.get(f"/api/images/{image_id}/thumbnail")
+        assert before.status_code == 200
+
+        sign_in(client, users["student"])
+        second = upload(next_time, [("IMG.0001.jpg", "blue"), ("IMG.0002.jpg", "green")])
+        assert second.status_code == 201, second.get_json()
+        with SessionLocal() as db:
+            pending = db.query(Image).filter_by(session_id=second.get_json()["sessions"][0]["session_id"]).all()
+            assert len(pending) == 2
+            assert all(PENDING_REVIEW_TAG in image.tags for image in pending)
+            assert len({image.preview_path for image in pending}) == 2
+            pending_id = pending[0].id
+
+        with client.session_transaction() as session:
+            session.clear()
+        assert client.get(f"/api/images/{pending_id}/thumbnail").status_code == 404
+        assert client.get(f"/api/images/{image_id}/thumbnail").data == before.data
+    finally:
+        with SessionLocal() as db:
+            session = db.query(ObservingSession).filter_by(night_of=next_night).first()
+            if session:
+                db.query(Image).filter_by(session_id=session.id).delete()
+                db.delete(session)
+                db.commit()
 
 
 def test_admin_upload_rejects_non_jpeg_images(client, users, capture_time):

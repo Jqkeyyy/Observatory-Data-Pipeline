@@ -52,6 +52,13 @@ OAUTH_REDIRECT_URI
 SESSION_COOKIE_SECURE=1
     Only once the site uses https.
 
+RATELIMIT_STORAGE_URI
+    Redis URL for shared rate limits, for example redis://127.0.0.1:6379/0.
+    Without it, limits use memory in each process and are not shared across workers.
+
+TRUST_PROXY=1
+    Only when the app is reachable exclusively through a trusted proxy that overwrites
+    X-Forwarded-For with the client's IP. See Handoff.md for the nginx configuration.
 
 Who can do what
 ---------------
@@ -63,7 +70,7 @@ Users (new accounts):
 - No privileged actions; the public gallery remains viewable
 
 Students (approved contributors):
-- Edit image titles and tags, including Featured
+- Edit image titles and add tags, including Featured; only admins can remove tags
 - Change an image's target, exposure or sharpness
 - Upload ZIP archives containing JPG/JPEG images or individual JPG/JPEG images
 - See session schedules and download past session archives; pending-review images are excluded from their downloads
@@ -81,6 +88,16 @@ Admins (professors):
 
 The Pi:
 - Gets its jobs and uploads pictures using PI_API_KEY, not Google sign-in
+
+Student/admin uploads accept at most 100 images and a 2.5 GB request per upload.
+ZIPs may contain at most 2.5 GB of expanded JPEG data. Each image may be at most
+256 MiB and 100 megapixels. The Pi's existing upload limits are unchanged.
+
+Login is limited to 10 attempts per minute per IP, contributor uploads to 5 per
+hour per signed-in user, and other writes to 60 per minute per signed-in user
+(or IP if anonymous). The upload limit counts unsuccessful attempts too. Pi
+requests are exempt. These limits do not protect public reads or replace network
+DDoS protection; Redis is required for limits shared across workers.
 
 On the Admin page:
 - You can't change your own role, or a permanent admin's.

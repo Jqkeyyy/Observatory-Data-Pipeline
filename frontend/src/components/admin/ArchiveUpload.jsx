@@ -2,6 +2,9 @@ import { useEffect, useRef, useState } from 'react'
 import './ArchiveUpload.css'
 
 const MIN_PREVIEW_PIXELS = 960 * 540
+const MAX_UPLOAD_IMAGES = 100
+const MAX_UPLOAD_BYTES = 2_500_000_000
+const MAX_IMAGE_BYTES = 256 * 1024 * 1024
 const JPEG_EXTENSION = /\.jpe?g$/i
 const ZIP_EXTENSION = /\.zip$/i
 
@@ -41,6 +44,15 @@ function ArchiveUpload({ onUploaded }) {
       return
     }
 
+    if (selectedFiles.length > MAX_UPLOAD_IMAGES) {
+      setError('Select at most 100 images per upload.')
+      return
+    }
+    if (selectedFiles.reduce((total, file) => total + file.size, 0) > MAX_UPLOAD_BYTES) {
+      setError('The upload must be smaller than 2.5 GB.')
+      return
+    }
+
     const zipFiles = selectedFiles.filter((file) => ZIP_EXTENSION.test(file.name))
     if (zipFiles.length) {
       if (selectedFiles.length !== 1) {
@@ -55,6 +67,10 @@ function ArchiveUpload({ onUploaded }) {
     const invalidFiles = selectedFiles.filter((file) => !JPEG_EXTENSION.test(file.name))
     if (invalidFiles.length) {
       setError('Only JPG/JPEG images or a single ZIP archive are accepted.')
+      return
+    }
+    if (selectedFiles.some((file) => file.size > MAX_IMAGE_BYTES)) {
+      setError('Each JPG must be at most 256 MiB.')
       return
     }
 
@@ -176,7 +192,7 @@ function ArchiveUpload({ onUploaded }) {
         <strong>
           {busy ? 'Uploading...' : validating ? 'Checking JPGs...' : 'Drop JPGs or a ZIP here'}
         </strong>
-        <span>or click to browse</span>
+        <span>or click to browse (up to 100 images and 2.5 GB per upload)</span>
       </button>
 
       {files.length > 0 && (

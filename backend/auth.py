@@ -26,11 +26,13 @@ from urllib.parse import urlsplit
 from authlib.integrations.base_client import OAuthError
 from authlib.integrations.flask_client import OAuth
 from flask import Blueprint, abort, current_app, g, jsonify, redirect, request, session
+from flask_limiter.util import get_remote_address
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import IntegrityError
 
 from db.models import User
 from db.session import SessionLocal
+from rate_limit import limiter
 
 ROLES = {"user", "student", "admin"}
 CONTRIBUTOR_ROLES = {"student", "admin"}
@@ -181,6 +183,7 @@ def _login_failed(reason):
 
 
 @bp.get("/api/auth/login")
+@limiter.limit("10 per minute", key_func=get_remote_address)
 def login():
     """Link here to sign in. Optional ?next=/admin.html to land somewhere other than the home page."""
     if oauth.create_client("google") is None:

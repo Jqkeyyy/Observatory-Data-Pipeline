@@ -190,16 +190,22 @@ def test_unapproved_user_cannot_edit_images(client, users, image_id):
     assert client.patch(f"/api/images/{image_id}", json={"sharpness": 0.5}).status_code == 403
 
 
-def test_student_can_edit_images_but_not_set_review_tag(client, users, image_id):
+def test_student_can_edit_images_but_cannot_remove_tags(client, users, image_id):
     sign_in(client, users["student"])
     response = client.patch(
         f"/api/images/{image_id}",
-        json={"title": "Student title", "tags": ["moon", "featured"], "sharpness": 0.5},
+        json={"title": "Student title", "tags": ["moon", "featured"], "sharpness": 0.5, "target": None},
     )
     assert response.status_code == 200
     assert response.get_json()["title"] == "Student title"
     assert response.get_json()["tags"] == ["featured", "moon"]
+    assert response.get_json()["sharpness"] == 0.5
+    assert response.get_json()["target"] is None
 
+    assert client.patch(
+        f"/api/images/{image_id}",
+        json={"tags": []},
+    ).status_code == 403
     reserved_tag = client.patch(
         f"/api/images/{image_id}",
         json={"tags": ["pending-review"]},

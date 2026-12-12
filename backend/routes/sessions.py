@@ -30,6 +30,7 @@ from werkzeug.utils import secure_filename
 from auth import admin_required, contributor_required, is_admin, pi_required
 from db.models import Image, ObservingSession, PENDING_REVIEW_TAG, SessionJob
 from db.session import SessionLocal
+from rate_limit import limiter
 from storage import DATA_DIR, THUMBNAILS_DIR, TZ, night_of, save_thumbnail, session_zip
 
 sessions_bp = Blueprint("sessions", __name__, url_prefix="/api/sessions/jobs")
@@ -42,6 +43,10 @@ ACTIVE_STATUSES = ("pending", "running")
 IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png")
 JPEG_EXTENSIONS = (".jpg", ".jpeg")
 MIN_PREVIEW_PIXELS = 960 * 540
+MAX_UPLOAD_IMAGES = 100
+MAX_UPLOAD_BYTES = 2_500_000_000
+MAX_IMAGE_BYTES = 256 * 1024 * 1024
+MAX_IMAGE_PIXELS = 100_000_000
 FRAME_NAME = re.compile(r"frame_(\d{9,})_")  # the Pi names pictures frame_<unix time>_<n>.jpg
 
 
@@ -443,6 +448,8 @@ def validate_uploaded_image(name, data, allowed_extensions=IMAGE_EXTENSIONS):
         with PILImage.open(io.BytesIO(data)) as image:
             if image.format not in allowed_formats:
                 abort(400, f"{name} must be {format_message}")
+            if image.width * image.height > MAX_IMAGE_PIXELS:
+                abort(413, f"{name} exceeds the 100-megapixel image limit")
             image.verify()
     except (UnidentifiedImageError, OSError, ValueError):
         abort(400, f"{name} is not a readable image")
@@ -480,6 +487,19 @@ def pictures_from_archive(source, allowed_extensions=IMAGE_EXTENSIONS):
             abort(400, "The archive contains an image with an invalid filename")
         pictures.append((name, captured_time(info), lambda info=info: source.read(info)))
     return sorted(pictures, key=lambda picture: picture[1])
+
+
+def validate_contributor_archive(source):
+    images = [
+        info for info in source.infolist()
+        if not info.is_dir() and Path(info.filename).suffix.lower() in JPEG_EXTENSIONS
+    ]
+    if len(images) > MAX_UPLOAD_IMAGES:
+        abort(413, "A single upload may contain at most 100 images")
+    if any(info.file_size > MAX_IMAGE_BYTES for info in images):
+        abort(413, "An image exceeds the 256 MiB size limit")
+    if sum(info.file_size for info in images) > MAX_UPLOAD_BYTES:
+        abort(413, "Expanded images exceed the 2.5 GB upload limit")
 
 
 def store_night_pictures(
@@ -538,10 +558,10 @@ def store_night_pictures(
                 preview_path = thumbnails.get(original_name)
                 if not preview_path:
                     thumb_name = name
-                    if source_name == "admin-upload":
+                    if source_name in ("admin-upload", "student-upload"):
                         thumb_name = (
                             f"session_{observing_session.id}_{Path(name).stem}_"
-                            f"{Path(name).suffix.lstrip('.')}"
+                            f"{Path(name).suffix.lstrip('.')}.jpg"
                         )
                     preview_path = save_thumbnail(thumb_name, data)
                 if validate and not preview_path:
@@ -647,6 +667,7 @@ def upload_observing_session():
 
 
 @sessions_bp.post("/admin-upload")
+@limiter.limit("5 per hour", override_defaults=False)
 @contributor_required
 def upload_admin_images():
     """Students submit JPGs for review; admins may upload published JPGs directly."""
@@ -655,6 +676,8 @@ def upload_admin_images():
     initial_tags = [PENDING_REVIEW_TAG] if review_required else []
     archive = request.files.get("archive")
     image_files = [file for file in request.files.getlist("images") if file.filename]
+    if len(image_files) > MAX_UPLOAD_IMAGES:
+        return jsonify({"error": "A single upload may contain at most 100 images"}), 413
     if archive and image_files:
         return jsonify({"error": "Upload either one ZIP archive or individual images, not both."}), 400
 
@@ -676,6 +699,7 @@ def upload_admin_images():
                 if contains_png:
                     return jsonify({"error": "ZIP archives may only contain JPG/JPEG images."}), 400
                 try:
+                    validate_contributor_archive(source)
                     pictures = pictures_from_archive(source, JPEG_EXTENSIONS)
                     for name, _, read_data in pictures:
                         validate_uploaded_image(name, read_data(), JPEG_EXTENSIONS)
@@ -704,16 +728,20 @@ def upload_admin_images():
                 return jsonify({"error": "An uploaded image has an invalid filename."}), 400
             if Path(name).suffix.lower() not in JPEG_EXTENSIONS:
                 return jsonify({"error": f"{name} must be a JPG/JPEG image."}), 400
+            file.stream.seek(0, os.SEEK_END)
+            size = file.stream.tell()
+            file.stream.seek(0)
+            if size > MAX_IMAGE_BYTES:
+                return jsonify({"error": f"{name} exceeds the 256 MiB size limit"}), 413
+            try:
+                validate_uploaded_image(name, file.stream.read(), JPEG_EXTENSIONS)
+            except HTTPException as error:
+                return jsonify({"error": error.description}), error.code
             captured = image_capture_time(file) or fallback_time
             if captured is None:
                 return jsonify({
                     "error": "At least one image has no EXIF capture time. Enter a fallback date and time, then retry."
                 }), 400
-            file.stream.seek(0)
-            try:
-                validate_uploaded_image(name, file.stream.read(), JPEG_EXTENSIONS)
-            except HTTPException as error:
-                return jsonify({"error": error.description}), error.code
             file.stream.seek(0)
             pictures.append((name, captured, lambda file=file: file.stream.read()))
         sessions = store_pictures_by_night(

@@ -201,7 +201,7 @@ def get_image_original(image_id):
 @contributor_required
 def update_image(image_id):
     """Change an image's details. Send only what you want to change, e.g. {"tags": ["moon", "clouds"]}.
-    Students and admins may edit the title, tags, target, exposure_s, or sharpness.
+    Students may edit details and add tags; tag removal is admin-only.
     """
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or not data:
@@ -242,6 +242,8 @@ def update_image(image_id):
             if field in data:
                 setattr(img, field, data[field])
         if "tags" in data:
+            if not is_admin() and (removed := sorted(set(img.tags or []) - set(tags))):
+                return jsonify({"error": f"only admins can remove tags ({', '.join(removed)})"}), 403
             img.tags = tags
         db.commit()
         return jsonify(image_json(img))
