@@ -20,10 +20,10 @@ function SignInPage() {
   const error = errorCode && (loginErrors[errorCode] || "Sign-in didn't work. Try again.")
 
   return (
-    <>
+    <div className="signin-shell">
       <Navbar />
 
-      <div className="signin-page">
+      <main className="signin-page">
         <div className="signin-card">
 
           <h1>Sign In</h1>
@@ -62,9 +62,9 @@ function SignInPage() {
           )}
 
         </div>
-      </div>
+      </main>
       <Footer />
-    </>
+    </div>
   )
 }
 

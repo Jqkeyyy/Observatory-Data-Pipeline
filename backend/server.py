@@ -8,6 +8,8 @@ The routes live in:
     auth.py              Google sign-in and user management
 """
 
+import os
+
 from flask import Flask, jsonify
 from flask_cors import CORS
 from sqlalchemy import text
@@ -15,14 +17,22 @@ from werkzeug.exceptions import HTTPException
 
 from auth import init_auth
 from db.session import SessionLocal
+from rate_limits import limiter
 from routes.images import images_bp
 from routes.sessions import sessions_bp
 
 app = Flask(__name__)
+app.config.update(
+    RATELIMIT_STORAGE_URI=os.environ.get("RATELIMIT_STORAGE_URI", "memory://"),
+    RATELIMIT_DEFAULT="300 per minute",
+    RATELIMIT_APPLICATION="30000 per hour",
+    RATELIMIT_HEADERS_ENABLED=True,
+)
 # The Pi uploads one preview file per picture, and Flask refuses more than 1,000 files in one request by default.
 # 12 hours at one picture every 30 seconds is 1,440 pictures, so leave plenty of room.
 app.config["MAX_FORM_PARTS"] = 10_000
 CORS(app, origins=["http://localhost:5173"], expose_headers=["X-Total-Count"])  # Vite dev server
+limiter.init_app(app)
 init_auth(app)  # Google sign-in + /api/auth/* and /api/users routes
 app.register_blueprint(images_bp)
 app.register_blueprint(sessions_bp)

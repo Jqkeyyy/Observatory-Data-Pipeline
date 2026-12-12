@@ -55,6 +55,7 @@ def test_every_tag_has_to_match(client, night_of_images):
 
 def test_keyword_matches_tags_and_dates(client, night_of_images):
     assert count(client, f"night={night_of_images}&q=oo") == 1  # part of the "moon" tag
+    assert count(client, f"night={night_of_images}&q=andromeda") == 1  # part of the image title
     assert count(client, f"night={night_of_images}&q={night_of_images}") == 5  # the night's date
     assert count(client, f"night={night_of_images}&q=100%25") == 0  # % is a plain character, not a wildcard
     assert count(client, f"night={night_of_images}&q=+") == 5  # blank keyword is ignored
