@@ -6,8 +6,8 @@
                  GET   /api/images/<id>/original    full-size picture, pulled out of the night's zip
                  GET   /api/tags
                  GET   /api/sessions                each observing night and how many images it has
-    Signed in:   PATCH /api/images/<id>             students can add tags; admins can change anything
-    Admins:      DELETE /api/images/<id>            removes it from the archive
+    Admins:      PATCH /api/images/<id>             edit image details, including titles and tags
+                 DELETE /api/images/<id>            removes it from the archive
 """
 
 import io
@@ -20,7 +20,7 @@ from flask import Blueprint, abort, jsonify, request, send_file, send_from_direc
 from sqlalchemy import Text, cast, func, or_, select
 from sqlalchemy.orm import joinedload
 
-from auth import admin_required, is_admin, login_required
+from auth import admin_required
 from db.models import Image, ObservingSession, Target
 from db.session import SessionLocal
 from storage import THUMBNAILS_DIR, session_zip
@@ -29,8 +29,8 @@ images_bp = Blueprint("images", __name__)
 
 PAGE_SIZE = 50
 MAX_PAGE_SIZE = 200
-EDITABLE_FIELDS = {"target", "exposure_s", "sharpness", "tags"}
-ADMIN_ONLY_FIELDS = {"target", "exposure_s", "sharpness"}
+MAX_BULK_IMAGE_COUNT = 200
+EDITABLE_FIELDS = {"title", "target", "exposure_s", "sharpness", "tags"}
 
 
 def image_json(img):
@@ -48,6 +48,7 @@ def image_json(img):
         "height": img.height,
         "exposure_s": img.exposure_s,
         "sharpness": img.sharpness,
+        "title": img.title,
         "tags": img.tags,
     }
 
@@ -77,6 +78,20 @@ def date_arg(name):
         abort(400, f"{name} must look like 2026-10-12")
 
 
+def bulk_image_ids(data):
+    image_ids = data.get("image_ids")
+    if (
+        not isinstance(image_ids, list)
+        or not image_ids
+        or len(image_ids) > MAX_BULK_IMAGE_COUNT
+        or any(isinstance(image_id, bool) or not isinstance(image_id, int) or image_id < 1 for image_id in image_ids)
+    ):
+        abort(400, f"image_ids must contain between 1 and {MAX_BULK_IMAGE_COUNT} positive image IDs")
+    if len(set(image_ids)) != len(image_ids):
+        abort(400, "image_ids must not contain duplicates")
+    return image_ids
+
+
 @images_bp.get("/api/images")
 @images_bp.get("/api/images/thumbnails")
 def list_images():
@@ -86,7 +101,7 @@ def list_images():
               ?night=2026-10-12                            one observing night
               ?night_from=2026-10-01&night_to=2026-10-31   a range of nights (either end can be left out)
               ?tag=clouds&tag=moon                         images that have every tag listed
-              ?q=jupiter                                   keyword: matches the target, a tag, or the night's date
+              ?q=jupiter                                   keyword: matches the title, target, a tag, or the night's date
     Paging:   ?limit=50 (up to 200)  ?offset=50 skips the first 50.
               "Load more" asks for offset = how many images you already have.
     The X-Total-Count header says how many images match the filters in all,
@@ -108,6 +123,7 @@ def list_images():
     if q := (request.args.get("q") or "").strip():
         # autoescape: a % or _ in the keyword is matched as itself, not as a wildcard
         filters.append(or_(
+            Image.title.icontains(q, autoescape=True),
             Image.target.has(Target.name.icontains(q, autoescape=True)),
             func.array_to_string(Image.tags, " ", type_=Text).icontains(q, autoescape=True),
             Image.session.has(cast(ObservingSession.night_of, Text).icontains(q, autoescape=True)),
@@ -173,20 +189,18 @@ def get_image_original(image_id):
 
 
 @images_bp.route("/api/images/<int:image_id>", methods=["PATCH", "PUT"])
-@login_required
+@admin_required
 def update_image(image_id):
-    """Change an image's details. Send only what you want to change, e.g. {"tags": ["moon", "clouds"]}
-    tags: the full list the image should have.  Anyone signed in can add tags; only admins can remove them.
-    target (an existing target name, or null), exposure_s / sharpness (a number or null): admins only.
+    """Change an image's details. Send only what you want to change, e.g. {"tags": ["moon", "clouds"]}.
+    Admins may edit the title, tags, target, exposure_s, or sharpness.
     """
     data = request.get_json(silent=True)
     if not isinstance(data, dict) or not data:
         abort(400, "send a JSON object with the fields to change")
     if unknown := sorted(data.keys() - EDITABLE_FIELDS):
         return jsonify({"error": f"can't edit: {', '.join(unknown)}", "editable": sorted(EDITABLE_FIELDS)}), 400
-    admin = is_admin()
-    if not admin and (admin_fields := sorted(data.keys() & ADMIN_ONLY_FIELDS)):
-        return jsonify({"error": f"only admins can change {', '.join(admin_fields)}"}), 403
+    if "title" in data and data["title"] is not None and not isinstance(data["title"], str):
+        abort(400, "title must be a string or null")
     for field in ("exposure_s", "sharpness"):
         value = data.get(field)
         if field in data and value is not None and (isinstance(value, bool) or not isinstance(value, (int, float))):
@@ -199,6 +213,9 @@ def update_image(image_id):
 
     with SessionLocal() as db:
         img = db.get(Image, image_id) or abort(404)
+        if "title" in data:
+            title = data["title"]
+            img.title = (title.strip() or None) if isinstance(title, str) else None
         if "target" in data:
             name = data["target"]
             if name is None:
@@ -214,11 +231,64 @@ def update_image(image_id):
             if field in data:
                 setattr(img, field, data[field])
         if "tags" in data:
-            if not admin and (removed := sorted(set(img.tags) - set(tags))):
-                return jsonify({"error": f"only admins can remove tags ({', '.join(removed)})"}), 403
             img.tags = tags
         db.commit()
         return jsonify(image_json(img))
+
+
+@images_bp.patch("/api/images/bulk")
+@admin_required
+def bulk_add_image_tags():
+    """Add tags to several images at once (admins only)."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) != {"image_ids", "add_tags"}:
+        abort(400, 'send exactly {"image_ids": [...], "add_tags": [...]}')
+    image_ids = bulk_image_ids(data)
+    requested_tags = data["add_tags"]
+    if not isinstance(requested_tags, list) or not all(isinstance(tag, str) for tag in requested_tags):
+        abort(400, "add_tags must be a list of strings")
+    add_tags = sorted({tag.strip().lower() for tag in requested_tags if tag.strip()})
+    if not add_tags:
+        abort(400, "add_tags must contain at least one non-empty tag")
+
+    with SessionLocal() as db:
+        images = list(db.scalars(select(Image).where(Image.id.in_(image_ids))))
+        if len(images) != len(image_ids):
+            abort(404, "one or more images were not found")
+        for img in images:
+            existing_tags = {tag.strip().lower() for tag in (img.tags or []) if tag.strip()}
+            img.tags = sorted(existing_tags | set(add_tags))
+        db.commit()
+
+    return jsonify({"updated_ids": image_ids, "added_tags": add_tags})
+
+
+@images_bp.delete("/api/images/bulk")
+@admin_required
+def bulk_delete_images():
+    """Take several images out of the archive at once (admins only)."""
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or set(data) != {"image_ids"}:
+        abort(400, 'send exactly {"image_ids": [...]}')
+    image_ids = bulk_image_ids(data)
+
+    with SessionLocal() as db:
+        images = list(db.scalars(select(Image).where(Image.id.in_(image_ids))))
+        if len(images) != len(image_ids):
+            abort(404, "one or more images were not found")
+        thumbnail_paths = {img.preview_path for img in images if img.preview_path}
+        for img in images:
+            db.delete(img)
+        db.flush()
+        unused_thumbnails = [
+            thumb for thumb in thumbnail_paths
+            if not db.scalar(select(Image.id).where(Image.preview_path == thumb).limit(1))
+        ]
+        db.commit()
+
+    for thumb in unused_thumbnails:
+        (THUMBNAILS_DIR / Path(thumb).name).unlink(missing_ok=True)
+    return jsonify({"deleted_ids": image_ids})
 
 
 @images_bp.delete("/api/images/<int:image_id>")

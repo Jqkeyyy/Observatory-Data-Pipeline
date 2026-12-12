@@ -33,7 +33,7 @@ function HomePage() {
         setImages(
           featured.slice(0, 10).map((img) => ({
             id: img.id,
-            name: [img.target, img.night_of].filter(Boolean).join(' · '),
+            name: img.title || [img.target, img.night_of].filter(Boolean).join(' · '),
             url: img.url,
             originalUrl: img.original_url,
           }))

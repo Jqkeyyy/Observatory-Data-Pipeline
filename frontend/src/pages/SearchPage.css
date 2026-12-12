@@ -10,6 +10,9 @@
   --border: rgba(255, 255, 255, 0.14);
   --text: rgba(231, 235, 242, 0.76);
   --text-h: #f7f8fb;
+  --selection-color: #36d8e6;
+  --selection-overlay: rgba(54, 216, 230, 0.22);
+  --selection-glow: rgba(54, 216, 230, 0.52);
 }
 
 .search-page .navbar {
@@ -39,7 +42,7 @@
   max-width: none;
   align-self: center;
   display: grid;
-  grid-template-columns: minmax(240px, 300px) minmax(0, 1fr);
+  grid-template-columns: minmax(240px, 280px) minmax(0, 1fr);
   column-gap: clamp(18px, 2.4vw, 36px);
   row-gap: 10px;
   align-items: start;
@@ -56,7 +59,7 @@
   position: sticky;
   top: 24px;
   z-index: 1;
-  padding: 18px;
+  padding: 14px;
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -250,6 +253,29 @@
   gap: 2px;
 }
 
+.sidebar-tag-custom {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.sidebar-tag-custom-input {
+  width: 100%;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-h);
+  font: inherit;
+  font-size: 13px;
+}
+
+.sidebar-tag-custom-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: 4px;
+}
+
 .sidebar-tag-item {
   display: flex;
   align-items: center;
@@ -285,10 +311,15 @@
 
 .filter-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 
   button {
     flex: 1;
+  }
+
+  .selection-mode-toggle {
+    flex-basis: 100%;
   }
 }
 
@@ -322,6 +353,100 @@
   padding: 4px 2px 12px;
 }
 
+.selection-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.selection-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.selection-count {
+  color: var(--text-h);
+  font-size: 0.9rem;
+}
+
+.selection-hint {
+  color: var(--text);
+  font-size: 0.82rem;
+}
+
+.selection-mode-toggle,
+.selection-toolbar button {
+  width: auto;
+  min-height: 36px;
+  height: auto;
+  padding: 6px 12px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-h);
+  font-size: 0.84rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.selection-mode-toggle:hover,
+.selection-toolbar button:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.selection-mode-toggle:disabled,
+.selection-toolbar button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.selection-mode-toggle {
+  align-self: stretch;
+  width: 100%;
+}
+
+.bulk-delete-button,
+.selection-toolbar .bulk-delete-button {
+  border-color: #c0392b;
+  background: #c0392b;
+  color: #fff;
+}
+
+.bulk-delete-button:hover:not(:disabled),
+.selection-toolbar .bulk-delete-button:hover:not(:disabled) {
+  border-color: #e74c3c;
+  background: #e74c3c;
+}
+
+.bulk-delete-confirm {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bulk-delete-confirm span {
+  color: var(--text-h);
+  font-size: 0.84rem;
+}
+
+.bulk-feedback {
+  margin: 0;
+  color: var(--text);
+  font-size: 0.84rem;
+}
+
+.bulk-feedback.error {
+  color: #e74c3c;
+}
+
 .results {
   width: 100%;
   margin: 0;
@@ -334,12 +459,81 @@
 
   li {
     min-width: 0;
+    position: relative;
     overflow: hidden;
     border-radius: 14px;
     border: 1px solid rgba(255, 255, 255, 0.12);
     background: #101721;
     box-shadow: 0 10px 26px rgba(0, 0, 0, 0.18);
     transition: border-color 180ms ease, box-shadow 180ms ease;
+  }
+
+  li.is-selected {
+    border-color: var(--selection-color);
+    box-shadow:
+      0 0 0 3px var(--selection-color),
+      0 0 20px var(--selection-glow),
+      0 16px 34px rgba(0, 0, 0, 0.32);
+  }
+
+  li.is-selected::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: var(--selection-overlay);
+    pointer-events: none;
+  }
+
+  .selection-indicator {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    z-index: 3;
+    display: grid;
+    width: 18px;
+    height: 18px;
+    place-items: center;
+    border: 1.5px solid rgba(255, 255, 255, 0.9);
+    border-radius: 50%;
+    background: rgba(15, 20, 28, 0.55);
+    color: #101015;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1;
+    pointer-events: none;
+  }
+
+  li.is-selected .selection-indicator {
+    border-color: var(--selection-color);
+    background: var(--selection-color);
+    color: #06252a;
+  }
+
+  .result-title {
+    position: absolute;
+    z-index: 2;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    overflow: hidden;
+    padding: 24px 11px 11px;
+    background: linear-gradient(transparent, rgba(0, 0, 0, 0.82));
+    color: var(--text-h);
+    font-size: 0.84rem;
+    line-height: 1.35;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0;
+    transform: translateY(4px);
+    transition: opacity 180ms ease, transform 180ms ease;
+    pointer-events: none;
+  }
+
+  li:hover .result-title,
+  button:focus-visible + .result-title {
+    opacity: 1;
+    transform: translateY(0);
   }
 
   img {
@@ -353,6 +547,14 @@
   li:hover {
     border-color: rgba(255, 255, 255, 0.3);
     box-shadow: 0 16px 34px rgba(0, 0, 0, 0.32);
+  }
+
+  li.is-selected:hover {
+    border-color: var(--selection-color);
+    box-shadow:
+      0 0 0 3px var(--selection-color),
+      0 0 20px var(--selection-glow),
+      0 16px 34px rgba(0, 0, 0, 0.32);
   }
 
   button:hover img,
@@ -534,6 +736,12 @@ dialog {
     width: 100%;
   }
 
+  .image-title-label {
+    color: var(--text-h);
+    font-size: 13px;
+    font-weight: 600;
+  }
+
   .delete-confirm-actions {
     display: flex;
     gap: 8px;
@@ -618,16 +826,6 @@ dialog .modal-top
 dialog .modal-top .download
 {
   align-self: center;
-}
-
-dialog .modal-top .modal-close
-{
-  width: 40px;
-  height: 40px;
-  padding: 0;
-  border-radius: 50%;
-  font-size: 24px;
-  line-height: 1;
 }
 
 .tag-chip {
@@ -727,6 +925,11 @@ dialog .modal-top .modal-close
 
   .results-footer {
     gap: 12px;
+  }
+
+  .selection-mode-toggle,
+  .selection-toolbar button {
+    min-height: 44px;
   }
  
   dialog {

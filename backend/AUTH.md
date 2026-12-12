@@ -59,13 +59,13 @@ Anyone, without signing in:
 - Look at images, tags and observing nights
 
 Signed-in users (students):
-- Add tags to images
 - See scheduled capture sessions
 - Book a capture session (one picture every 60 seconds)
 
 Admins (professors):
 - Everything students can do
-- Remove tags
+- Edit image titles
+- Add or remove tags
 - Change an image's target, exposure or sharpness
 - Delete images
 - Pick a different capture interval (30 seconds at the fastest)

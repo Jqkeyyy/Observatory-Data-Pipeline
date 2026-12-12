@@ -46,6 +46,7 @@ class Image(Base):
     height: Mapped[int | None]
     file_size_bytes: Mapped[int | None] = mapped_column(BigInteger)
     sharpness: Mapped[float | None] = mapped_column(index=True)
+    title: Mapped[str | None] = mapped_column(Text)
     meta: Mapped[dict | None] = mapped_column("metadata")
     tags: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list, server_default="{}")
     ingested_at: Mapped[datetime] = mapped_column(server_default=func.now())
@@ -92,9 +93,9 @@ class SessionJob(Base):
 
 
 class User(Base):
-    """role "user" = student: can add tags to images.
+    """role "user" = student: can view images and use capture sessions.
     role "admin" = professor: can also create and cancel capture sessions (and pick their interval),
-    remove tags, edit an image's target/exposure/sharpness, delete images, and manage users."""
+    edit image titles and tags, edit an image's target/exposure/sharpness, delete images, and manage users."""
 
     __tablename__ = "users"  # "user" is a reserved word in Postgres
     __table_args__ = (

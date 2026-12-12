@@ -75,7 +75,7 @@ const tagChoices = Array.from(
 )
 
 // Images per page. The server sends one page at a time, so this works however many images there are.
-const perPage = 24
+const perPage = 25
 
 function formatTagLabel(tag, labelMap) {
   const norm = normalizeTag(tag)
@@ -93,12 +93,11 @@ function ScrollableTagList({
   labelMap,
   disabled = false,
   maxHeight = 260,
-  lockedTags = [], // checked tags that can't be unchecked (students can't remove tags)
+  customTag,
+  onCustomTagChange,
 }) {
   const [filterText, setFilterText] = useState('')
   const selectedSet = new Set(selectedTags.map(normalizeTag).filter(Boolean))
-  const lockedSet = new Set(lockedTags.map(normalizeTag).filter(Boolean))
-  const canClear = selectedTags.some((t) => !lockedSet.has(normalizeTag(t)))
   const query = filterText.trim().toLowerCase()
 
   const visibleOptions = options.filter((opt) => {
@@ -109,7 +108,7 @@ function ScrollableTagList({
 
   function toggleTag(tagValue) {
     const norm = normalizeTag(tagValue)
-    if (!norm || lockedSet.has(norm)) return
+    if (!norm) return
     if (selectedSet.has(norm)) {
       onChange(selectedTags.filter((t) => normalizeTag(t) !== norm))
     } else {
@@ -121,12 +120,12 @@ function ScrollableTagList({
     <div className="sidebar-tag-panel">
       <div className="sidebar-tag-header">
         <span>Tags ({selectedTags.length})</span>
-        {canClear && (
+        {selectedTags.length > 0 && (
           <button
             type="button"
             className="link-button"
             disabled={disabled}
-            onClick={() => onChange(selectedTags.filter((t) => lockedSet.has(normalizeTag(t))))}
+            onClick={() => onChange([])}
           >
             Clear
           </button>
@@ -146,7 +145,7 @@ function ScrollableTagList({
         className="sidebar-tag-scroll"
         style={{ maxHeight: `${maxHeight}px` }}
         role="group"
-        aria-label="Filter by tags"
+        aria-label={onCustomTagChange ? 'Edit image tags' : 'Filter by tags'}
       >
         {visibleOptions.length === 0 ? (
           <div className="sidebar-tag-empty">No matching tags</div>
@@ -154,17 +153,15 @@ function ScrollableTagList({
           visibleOptions.map((opt) => {
             const norm = normalizeTag(opt)
             const checked = selectedSet.has(norm)
-            const locked = lockedSet.has(norm)
             return (
               <label
                 key={norm}
                 className="sidebar-tag-item"
-                title={locked ? 'Only admins can remove tags' : undefined}
               >
                 <input
                   type="checkbox"
                   checked={checked}
-                  disabled={disabled || locked}
+                  disabled={disabled}
                   onChange={() => toggleTag(norm)}
                 />
                 <span>{formatTagLabel(norm, labelMap)}</span>
@@ -172,15 +169,29 @@ function ScrollableTagList({
             )
           })
         )}
+        {onCustomTagChange && (
+          <div className="sidebar-tag-custom">
+            <input
+              type="text"
+              className="sidebar-tag-custom-input"
+              aria-label="Optional custom tag"
+              value={customTag}
+              onChange={(e) => onCustomTagChange(e.target.value)}
+              placeholder="Optional custom tag..."
+              disabled={disabled}
+            />
+          </div>
+        )}
       </div>
     </div>
   )
 }
 
-// The parent gives this a key made of the image id and its tags,
-// so the form starts fresh whenever another image opens or the tags are saved.
-// canRemove: admins can uncheck tags; everyone else can only add them (the server enforces this too).
-function TagAdder({ image, availableTags, labelMap, onUpdated, canRemove }) {
+// The parent gives this a key made of the image id, title, and tags,
+// so the form starts fresh whenever another image opens or changes are saved.
+function TagAdder({ image, availableTags, labelMap, onUpdated, canEditTags }) {
+  const currentTitle = image.title || image.name || ''
+  const [title, setTitle] = useState(currentTitle)
   const [selectedTags, setSelectedTags] = useState(() =>
     Array.from(new Set((image?.tags ?? []).map(normalizeTag).filter(Boolean)))
   )
@@ -200,9 +211,13 @@ function TagAdder({ image, availableTags, labelMap, onUpdated, canRemove }) {
     new Set((image?.tags ?? []).map(normalizeTag).filter(Boolean))
   ).sort()
 
-  const hasChanges =
+  const hasTagChanges = canEditTags && (
     nextTags.length !== existingNormalized.length ||
     nextTags.some((t, idx) => t !== existingNormalized[idx])
+  )
+  const nextTitle = title.trim()
+  const hasTitleChanges = nextTitle !== currentTitle
+  const hasChanges = hasTagChanges || hasTitleChanges
 
   const allOptions = Array.from(
     new Set([
@@ -211,24 +226,23 @@ function TagAdder({ image, availableTags, labelMap, onUpdated, canRemove }) {
     ])
   )
 
-  async function handleSaveTags(e) {
+  async function handleSaveChanges(e) {
     e.preventDefault()
-    if (!hasChanges) {
-      setError(canRemove
-        ? 'Check a new tag, uncheck a tag to remove it, or enter a custom tag.'
-        : 'Check a new tag or enter a custom tag.')
-      return
-    }
+    if (!hasChanges || !nextTitle) return
 
     setSaving(true)
     setError('')
 
     try {
+      const updates = {}
+      if (hasTitleChanges) updates.title = nextTitle
+      if (canEditTags && hasTagChanges) updates.tags = nextTags
+
       const res = await fetch(`/api/images/${image.id}`, {
         method: 'PATCH',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ tags: nextTags }),
+        body: JSON.stringify(updates),
       })
 
       const data = await res.json().catch(() => ({}))
@@ -236,43 +250,51 @@ function TagAdder({ image, availableTags, labelMap, onUpdated, canRemove }) {
         throw new Error(data.error || data.detail || `Request failed (${res.status})`)
       }
 
-      onUpdated(data.tags ?? nextTags) // new tags give this form a new key, which resets it
+      onUpdated(data)
     } catch (err) {
-      setError(err.message || 'Could not update tags.')
+      setError(err.message || 'Could not save image changes.')
     } finally {
       setSaving(false)
     }
   }
 
   return (
-    <form className="tag-form" onSubmit={handleSaveTags}>
-      <ScrollableTagList
-        options={allOptions}
-        selectedTags={selectedTags}
-        onChange={(next) => {
-          setSelectedTags(next)
-          setError('')
-        }}
-        labelMap={labelMap}
-        disabled={saving}
-        maxHeight={160}
-        lockedTags={canRemove ? [] : existingNormalized}
-      />
-
+    <form className="tag-form" onSubmit={handleSaveChanges}>
+      <label className="image-title-label" htmlFor={`image-title-${image.id}`}>Image title</label>
       <input
+        id={`image-title-${image.id}`}
         type="text"
         className="tag-custom-input"
-        value={customTag}
+        placeholder="Enter an image title..."
+        value={title}
         onChange={(e) => {
-          setCustomTag(e.target.value)
+          setTitle(e.target.value)
           setError('')
         }}
-        placeholder="Optional custom tag..."
         disabled={saving}
       />
 
-      <button type="submit" className="tag-submit" disabled={saving || !hasChanges}>
-        {saving ? 'Saving...' : 'Save tags'}
+      {canEditTags && (
+        <ScrollableTagList
+          options={allOptions}
+          selectedTags={selectedTags}
+          onChange={(next) => {
+            setSelectedTags(next)
+            setError('')
+          }}
+          labelMap={labelMap}
+          disabled={saving}
+          maxHeight={160}
+          customTag={customTag}
+          onCustomTagChange={(value) => {
+            setCustomTag(value)
+            setError('')
+          }}
+        />
+      )}
+
+      <button type="submit" className="tag-submit" disabled={saving || !hasChanges || !nextTitle}>
+        {saving ? 'Saving...' : 'Save changes'}
       </button>
 
       {error && <span className="tag-error" role="alert">{error}</span>}
@@ -281,12 +303,16 @@ function TagAdder({ image, availableTags, labelMap, onUpdated, canRemove }) {
 }
 
 function mapImage(img) {
+  const title = img.title ?? ''
+  const target = img.target ?? ''
+  const nightOf = img.night_of ?? ''
   return {
     id: img.id,
-    target: img.target ?? '',
-    night_of: img.night_of ?? '',
+    title,
+    target,
+    night_of: nightOf,
     captured_at: img.captured_at ?? '',
-    name: `${img.target ?? ''} ${img.night_of ?? ''}`.trim(),
+    name: title || `${target} ${nightOf}`.trim(),
     url: img.url,
     original_url: img.original_url,
     tags: [].concat(img.tags ?? []),
@@ -319,16 +345,32 @@ function Search() {
   const [pageImages, setPageImages] = useState([])
 
   const [total, setTotal] = useState(0)
+  const [imagesVersion, setImagesVersion] = useState(0)
   const [searchError, setSearchError] = useState('')
   const [tags, setTags] = useState(() => tagChoices.map(normalizeTag))
   const [page, setPage] = useState(0)
   const [filtersOpen, setFiltersOpen] = useState(false)
+  const [selectionMode, setSelectionMode] = useState(false)
+  const [selectedImageIds, setSelectedImageIds] = useState([])
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [bulkError, setBulkError] = useState('')
+  const [bulkMessage, setBulkMessage] = useState('')
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false)
 
   const labelMap = new Map(tagChoices.map((t) => [normalizeTag(t), t]))
   const isAdmin = user?.role === 'admin'
 
+  function clearSelection() {
+    setSelectionMode(false)
+    setSelectedImageIds([])
+    setBulkError('')
+    setBulkMessage('')
+    setConfirmBulkDelete(false)
+  }
+
   function applySearch(nextTagsOverride) {
     const activeTags = Array.isArray(nextTagsOverride) ? nextTagsOverride : tagsInput
+    clearSelection()
     setPage(0)
     setFilters({
       keyword: keywordInput,
@@ -339,6 +381,7 @@ function Search() {
   }
 
   function clearAllFilters() {
+    clearSelection()
     setKeywordInput('')
     setStartDateInput('')
     setEndDateInput('')
@@ -406,7 +449,7 @@ function Search() {
       })
 
     return () => controller.abort()
-  }, [page, filters])
+  }, [page, filters, imagesVersion])
 
   const totalPages = Math.ceil(total / perPage)
 
@@ -431,12 +474,128 @@ function Search() {
     dialog.current.showModal()
   }
 
-  function handleImageTagsUpdated(imageId, updatedTags) {
-    setBig((prev) => (prev && prev.id === imageId ? { ...prev, tags: updatedTags } : prev))
+  function handleImageUpdated(imageId, updatedImage) {
+    const updatedTags = [].concat(updatedImage.tags ?? [])
+    const updatedTitle = updatedImage.title ?? ''
+    const updateImage = (image) => ({
+      ...image,
+      title: updatedTitle,
+      name: updatedTitle || `${image.target ?? ''} ${image.night_of ?? ''}`.trim(),
+      tags: updatedTags,
+    })
+    setBig((prev) => (prev && prev.id === imageId ? updateImage(prev) : prev))
     setPageImages((prev) =>
-      prev.map((img) => (img.id === imageId ? { ...img, tags: updatedTags } : img))
+      prev.map((img) => (img.id === imageId ? updateImage(img) : img))
     )
     setTags((prev) => Array.from(new Set([...prev, ...updatedTags.map(normalizeTag)])).filter(Boolean))
+  }
+
+  function toggleSelectionMode() {
+    if (!isAdmin) return
+    if (selectionMode) {
+      clearSelection()
+      return
+    }
+    setSelectionMode(true)
+    setSelectedImageIds([])
+    setBulkError('')
+    setBulkMessage('')
+  }
+
+  function toggleImageSelection(imageId) {
+    setBulkError('')
+    setBulkMessage('')
+    setConfirmBulkDelete(false)
+    if (selectedImageIds.includes(imageId)) {
+      setSelectedImageIds((current) => current.filter((id) => id !== imageId))
+      return
+    }
+    if (selectedImageIds.length >= 200) {
+      setBulkError('You can select up to 200 images at a time.')
+      return
+    }
+    setSelectedImageIds((current) => [...current, imageId])
+  }
+
+  async function handleBulkAddTags() {
+    const addTags = Array.from(new Set(tagsInput.map(normalizeTag).filter(Boolean))).sort()
+    if (!isAdmin || !addTags.length || !selectedImageIds.length || bulkBusy) return
+
+    setBulkBusy(true)
+    setBulkError('')
+    setBulkMessage('')
+    try {
+      const res = await fetch('/api/images/bulk', {
+        method: 'PATCH',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image_ids: selectedImageIds, add_tags: addTags }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || data.detail || `Could not add tag (${res.status})`)
+      }
+      if (!Array.isArray(data.updated_ids) || data.updated_ids.length !== selectedImageIds.length) {
+        throw new Error('The server did not confirm all selected images were updated.')
+      }
+
+      const updatedIds = new Set(data.updated_ids)
+      setPageImages((current) => current.map((image) => {
+        if (!updatedIds.has(image.id)) return image
+        return {
+          ...image,
+          tags: Array.from(new Set([...(image.tags ?? []).map(normalizeTag), ...addTags])).sort(),
+        }
+      }))
+      setBulkMessage(
+        `Added ${addTags.length} tag${addTags.length === 1 ? '' : 's'} to ` +
+        `${data.updated_ids.length} selected image${data.updated_ids.length === 1 ? '' : 's'}.`
+      )
+    } catch (err) {
+      setBulkError(err.message || 'Could not add the tag to selected images.')
+    } finally {
+      setBulkBusy(false)
+    }
+  }
+
+  async function handleBulkDelete() {
+    if (!isAdmin || !selectedImageIds.length || bulkBusy) return
+
+    const deletingIds = [...selectedImageIds]
+    const deletingSet = new Set(deletingIds)
+    const currentPageWillBeEmpty = pageImages.length > 0 &&
+      pageImages.every((image) => deletingSet.has(image.id))
+    setBulkBusy(true)
+    setBulkError('')
+    setBulkMessage('')
+    try {
+      const res = await fetch('/api/images/bulk', {
+        method: 'DELETE',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ image_ids: deletingIds }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        throw new Error(data.error || data.detail || `Could not delete selected images (${res.status})`)
+      }
+      if (!Array.isArray(data.deleted_ids) || data.deleted_ids.length !== deletingIds.length) {
+        throw new Error('The server did not confirm all selected images were deleted.')
+      }
+
+      const deletedIds = new Set(data.deleted_ids)
+      setPageImages((current) => current.filter((image) => !deletedIds.has(image.id)))
+      setTotal((current) => Math.max(0, current - data.deleted_ids.length))
+      setSelectedImageIds([])
+      setConfirmBulkDelete(false)
+      setBulkMessage(`Deleted ${data.deleted_ids.length} image${data.deleted_ids.length === 1 ? '' : 's'}.`)
+      setImagesVersion((current) => current + 1)
+      if (currentPageWillBeEmpty && page > 0) setPage(page - 1)
+    } catch (err) {
+      setBulkError(err.message || 'Could not delete selected images.')
+    } finally {
+      setBulkBusy(false)
+    }
   }
 
   async function handleRemoveTag(imageId, currentTags, tagToRemove) {
@@ -462,7 +621,7 @@ function Search() {
         throw new Error(data.error || data.detail || `Could not remove tag (${res.status})`)
       }
 
-      handleImageTagsUpdated(imageId, data.tags ?? nextTags)
+      handleImageUpdated(imageId, { ...big, tags: data.tags ?? nextTags })
     } catch (err) {
       setDeleteError(err.message || 'Could not remove tag.')
     } finally {
@@ -536,7 +695,7 @@ function Search() {
                 value={keywordInput}
                 onChange={(e) => setKeywordInput(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
+                  if (e.key === 'Enter' && !selectionMode) {
                     applySearch()
                     setFiltersOpen(false)
                   }
@@ -569,39 +728,132 @@ function Search() {
               selectedTags={tagsInput}
               onChange={(nextTags) => {
                 setTagsInput(nextTags)
-                applySearch(nextTags)
+                setBulkError('')
+                setBulkMessage('')
+                if (!selectionMode) applySearch(nextTags)
               }}
               labelMap={labelMap}
               maxHeight={320}
             />
 
             <div className="filter-actions">
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="secondary selection-mode-toggle"
+                  disabled={bulkBusy}
+                  onClick={toggleSelectionMode}
+                >
+                  {selectionMode ? 'Cancel selection' : 'Select images'}
+                </button>
+              )}
               <button
                 type="button"
+                disabled={selectionMode && (
+                  bulkBusy || !selectedImageIds.length || !tagsInput.length
+                )}
                 onClick={() => {
+                  if (selectionMode) {
+                    handleBulkAddTags()
+                    return
+                  }
                   applySearch()
                   setFiltersOpen(false)
                 }}
               >
-                Search
+                {selectionMode ? (bulkBusy ? 'Adding tags...' : 'Add tags') : 'Search'}
               </button>
 
-              <button type="button" className="secondary" onClick={clearAllFilters}>Reset</button>
+              <button
+                type="button"
+                className="secondary"
+                disabled={selectionMode && bulkBusy}
+                onClick={clearAllFilters}
+              >
+                Reset
+              </button>
             </div>
           </div>
         </aside>
 
         <main className="archive-main">
+          {isAdmin && selectionMode && (
+            <div className="selection-controls">
+              <div className="selection-toolbar">
+                <strong className="selection-count">{selectedImageIds.length} selected</strong>
+                {selectedImageIds.length === 0 && (
+                  <span className="selection-hint">Click images to select them</span>
+                )}
+
+                {selectedImageIds.length > 0 && (
+                  confirmBulkDelete ? (
+                    <div className="bulk-delete-confirm">
+                      <span>Delete {selectedImageIds.length} selected images?</span>
+                      <button
+                        type="button"
+                        className="bulk-delete-button"
+                        disabled={bulkBusy}
+                        onClick={handleBulkDelete}
+                      >
+                        {bulkBusy ? 'Deleting...' : 'Confirm delete'}
+                      </button>
+                      <button
+                        type="button"
+                        className="selection-cancel"
+                        disabled={bulkBusy}
+                        onClick={() => setConfirmBulkDelete(false)}
+                      >
+                        Keep images
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="bulk-delete-button"
+                      disabled={bulkBusy}
+                      onClick={() => setConfirmBulkDelete(true)}
+                    >
+                      Delete selected
+                    </button>
+                  )
+                )}
+              </div>
+              {bulkError && <p className="bulk-feedback error" role="alert">{bulkError}</p>}
+              {bulkMessage && <p className="bulk-feedback" role="status">{bulkMessage}</p>}
+            </div>
+          )}
+
           <ul className="results">
             {pageImages.map((image) => (
-              <li key={image.id ?? image.url}>
-                <button type="button" onClick={() => open(image)}>
+              <li
+                key={image.id ?? image.url}
+                className={selectionMode && selectedImageIds.includes(image.id) ? 'is-selected' : ''}
+              >
+                <button
+                  type="button"
+                  aria-label={selectionMode
+                    ? `${selectedImageIds.includes(image.id) ? 'Deselect' : 'Select'} image: ${image.name || 'Untitled image'}`
+                    : `Open image: ${image.name || 'Untitled image'}`}
+                  aria-pressed={selectionMode ? selectedImageIds.includes(image.id) : undefined}
+                  onClick={() => {
+                    if (selectionMode) toggleImageSelection(image.id)
+                    else open(image)
+                  }}
+                >
                   <img
                     src={image.url}
-                    alt={image.name}
+                    alt=""
                     loading="lazy"   
                   />
+                  {selectionMode && (
+                    <span className="selection-indicator" aria-hidden="true">
+                      {selectedImageIds.includes(image.id) ? '✓' : ''}
+                    </span>
+                  )}
                 </button>
+                <span className="result-title" title={image.name || 'Untitled image'}>
+                  {image.name || 'Untitled image'}
+                </span>
               </li>
             ))}
           </ul>
@@ -626,42 +878,40 @@ function Search() {
         </main>
       </div>
 
-      <dialog ref={dialog} onClick={() => dialog.current.close()}>
+      <dialog
+        ref={dialog}
+        onClick={(event) => {
+          const target = event.target
+          const clickedContent = target instanceof Element &&
+            target.closest('.modal-sidebar, .modal-viewer img, .tag-chip, .download, button, input, label, a')
+          if (!clickedContent) dialog.current.close()
+        }}
+      >
         {big && (
-            <div className="modal-content" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-content">
             <div className="modal-top">
               {big.original_url && (
                 <a className="download" href={big.original_url} download>
                   Download Original 4K
                 </a>
               )}
-              <button
-                type="button"
-                className="secondary modal-close"
-                aria-label="Close"
-                onClick={() => dialog.current.close()}
-              >
-                ×
-              </button>
             </div>
 
 
-            <div className={`modal-body${user || isAdmin ? ' has-sidebar' : ''}`}>
-              {(user || isAdmin) && (
+            <div className={`modal-body${isAdmin ? ' has-sidebar' : ''}`}>
+              {isAdmin && (
                 <aside className="modal-sidebar">
-                  {user && (
-                    <div className="modal-sidebar-section">
-                      <h3>Add Tags</h3>
-                      <TagAdder
-                        key={`${big.id}:${(big.tags ?? []).join(',')}`}
-                        image={big}
-                        canRemove={isAdmin}
-                        availableTags={tags}
-                        labelMap={labelMap}
-                        onUpdated={(updatedTags) => handleImageTagsUpdated(big.id, updatedTags)}
-                      />
-                    </div>
-                  )}
+                  <div className="modal-sidebar-section">
+                    <h3>Edit Image</h3>
+                    <TagAdder
+                      key={`${big.id}:${big.title ?? ''}:${(big.tags ?? []).join(',')}`}
+                      image={big}
+                      canEditTags={isAdmin}
+                      availableTags={tags}
+                      labelMap={labelMap}
+                      onUpdated={(updatedImage) => handleImageUpdated(big.id, updatedImage)}
+                    />
+                  </div>
 
                   {isAdmin && (
                     <div className="modal-sidebar-section modal-sidebar-admin">

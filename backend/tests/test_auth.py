@@ -172,16 +172,73 @@ def image_id(night_of_images):
 
 def test_editing_images_needs_sign_in(client, image_id):
     assert client.patch(f"/api/images/{image_id}", json={"tags": ["moon", "clouds"]}).status_code == 401
+    assert client.patch(f"/api/images/{image_id}", json={"title": "New title"}).status_code == 401
 
 
-def test_student_can_add_tags_but_not_remove(client, users, image_id):
+def test_student_cannot_edit_image_title_or_tags(client, users, image_id):
     sign_in(client, users["student"])
-    added = client.patch(f"/api/images/{image_id}", json={"tags": ["moon", "clouds"]})
-    assert added.status_code == 200
-    assert added.get_json()["tags"] == ["clouds", "moon"]
-
-    assert client.patch(f"/api/images/{image_id}", json={"tags": ["clouds"]}).status_code == 403
+    assert client.patch(f"/api/images/{image_id}", json={"title": "A clearer title"}).status_code == 403
+    assert client.patch(f"/api/images/{image_id}", json={"tags": ["moon", "clouds"]}).status_code == 403
+    assert client.patch(f"/api/images/{image_id}", json={"title": "A title", "tags": []}).status_code == 403
     assert client.patch(f"/api/images/{image_id}", json={"sharpness": 0.5}).status_code == 403
+
+
+def test_only_admins_can_bulk_add_tags(client, users, night_of_images):
+    night = date.fromisoformat(night_of_images)
+    with SessionLocal() as db:
+        image_ids = [
+            image.id
+            for image in db.query(Image)
+            .join(Image.session)
+            .filter(ObservingSession.night_of == night)
+            .order_by(Image.id)
+            .limit(2)
+        ]
+
+    assert len(image_ids) == 2
+    payload = {"image_ids": image_ids, "add_tags": ["Featured"]}
+    assert client.patch("/api/images/bulk", json=payload).status_code == 401
+    sign_in(client, users["student"])
+    assert client.patch("/api/images/bulk", json=payload).status_code == 403
+
+    sign_in(client, users["admin"])
+    response = client.patch("/api/images/bulk", json=payload)
+    assert response.status_code == 200
+    assert response.get_json()["updated_ids"] == image_ids
+    with SessionLocal() as db:
+        assert all("featured" in db.get(Image, image_id).tags for image_id in image_ids)
+
+
+def test_admin_bulk_delete_validates_all_images_before_deleting(client, users, night_of_images):
+    night = date.fromisoformat(night_of_images)
+    with SessionLocal() as db:
+        image_ids = [
+            image.id
+            for image in db.query(Image)
+            .join(Image.session)
+            .filter(ObservingSession.night_of == night)
+            .order_by(Image.id)
+            .limit(2)
+        ]
+
+    assert len(image_ids) == 2
+    sign_in(client, users["student"])
+    assert client.delete("/api/images/bulk", json={"image_ids": image_ids}).status_code == 403
+
+    sign_in(client, users["admin"])
+    missing_response = client.delete(
+        "/api/images/bulk",
+        json={"image_ids": [image_ids[0], 2_000_000_000]},
+    )
+    assert missing_response.status_code == 404
+    with SessionLocal() as db:
+        assert all(db.get(Image, image_id) is not None for image_id in image_ids)
+
+    response = client.delete("/api/images/bulk", json={"image_ids": image_ids})
+    assert response.status_code == 200
+    assert response.get_json()["deleted_ids"] == image_ids
+    with SessionLocal() as db:
+        assert all(db.get(Image, image_id) is None for image_id in image_ids)
 
 
 def test_admin_can_remove_tags_and_edit_details(client, users, image_id):
@@ -190,10 +247,18 @@ def test_admin_can_remove_tags_and_edit_details(client, users, image_id):
             db.add(Target(name="Moon", type="moon"))
             db.commit()
     sign_in(client, users["admin"])
-    response = client.patch(f"/api/images/{image_id}", json={"tags": [], "sharpness": 0.5, "target": "moon"})
+    response = client.patch(
+        f"/api/images/{image_id}",
+        json={"title": "Admin title", "tags": [], "sharpness": 0.5, "target": "moon"},
+    )
     assert response.status_code == 200
     body = response.get_json()
-    assert body["tags"] == [] and body["sharpness"] == 0.5 and body["target"] == "Moon"
+    assert (
+        body["title"] == "Admin title"
+        and body["tags"] == []
+        and body["sharpness"] == 0.5
+        and body["target"] == "Moon"
+    )
 
 
 def test_only_admins_delete_images(client, users, image_id):
