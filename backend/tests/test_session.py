@@ -1297,3 +1297,17 @@ def test_upload_empty_zip(client, job, upload_storage):
     )
 
     assert response.status_code == 400
+
+
+def test_exif_date_taken_beats_last_edited_date(client, users, upload_storage, capture_time):
+    """Cameras put "date taken" in the Exif sub-block; the main block's DateTime is the last edit."""
+    sign_in(client, users["admin"])
+    exif = PILImage.Exif()
+    exif[306] = (capture_time + timedelta(days=3)).astimezone(storage.TZ).strftime("%Y:%m:%d %H:%M:%S")
+    exif.get_ifd(0x8769)[36867] = capture_time.astimezone(storage.TZ).strftime("%Y:%m:%d %H:%M:%S")
+    image = io.BytesIO()
+    PILImage.new("RGB", (16, 9)).save(image, "JPEG", exif=exif)
+
+    response = client.post(f"{URL}/admin-upload", data={"images": (io.BytesIO(image.getvalue()), "edited.jpg")})
+    assert response.status_code == 201, response.get_json()
+    assert response.get_json()["sessions"][0]["night_of"] == storage.night_of(capture_time).isoformat()

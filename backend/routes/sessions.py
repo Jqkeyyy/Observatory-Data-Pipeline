@@ -441,8 +441,15 @@ def image_capture_time(stream):
         stream.seek(0)
         with PILImage.open(stream) as image:
             exif = image.getexif()
-            raw_time = exif.get(36867) or exif.get(36868) or exif.get(306)
-            raw_offset = exif.get(36881) or exif.get(36882) or exif.get(36880)
+            # Cameras store "date taken" in the Exif sub-block (0x8769), not the main block,
+            # and the main block's 306 is the last-edited time, so check the sub-block first.
+            details = exif.get_ifd(0x8769)
+
+            def tag(number):
+                return details.get(number) or exif.get(number)
+
+            raw_time = tag(36867) or tag(36868) or tag(306)
+            raw_offset = tag(36881) or tag(36882) or tag(36880)
     except (UnidentifiedImageError, OSError, ValueError):
         return None
     finally:
