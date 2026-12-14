@@ -3,7 +3,8 @@ Sign-in and permissions
 
 People sign in with their Google account. There is no separate sign-up:
 the first time someone signs in, an account is made for them as a normal
-user (student).
+user. User accounts have no contributor or admin privileges; an admin must
+promote an applicant to Student before they can contribute.
 
 Admins (professors) are set on the Admin page.
 
@@ -51,33 +52,61 @@ OAUTH_REDIRECT_URI
 SESSION_COOKIE_SECURE=1
     Only once the site uses https.
 
+RATELIMIT_STORAGE_URI
+    Redis URL for shared rate limits, for example redis://127.0.0.1:6379/0.
+    Without it, limits use memory in each process and are not shared across workers.
+
+TRUST_PROXY=1
+    Only when the app is reachable exclusively through a trusted proxy that overwrites
+    X-Forwarded-For with the client's IP. See Handoff.md for the nginx configuration.
 
 Who can do what
 ---------------
 
 Anyone, without signing in:
-- Look at images, tags and observing nights
+- Browse published images, tags and observing nights
 
-Signed-in users (students):
-- Add tags to images
-- See scheduled capture sessions
-- Book a capture session (one picture every 60 seconds)
+Users (new accounts):
+- No privileged actions; the public gallery remains viewable
+
+Students (approved contributors):
+- Edit image titles and add tags, including Featured; only admins can remove tags
+- Change an image's target, exposure or sharpness
+- Upload ZIP archives containing JPG/JPEG images or individual JPG/JPEG images
+- See session schedules and download past session archives; pending-review images are excluded from their downloads
+- Student uploads are tagged `pending-review` and hidden from public browsing until an admin approves them
+- ZIP uploads use JPEG EXIF capture dates when available, otherwise the ZIP entry date
+- Cannot delete images, manage users, or create/cancel capture sessions
 
 Admins (professors):
-- Everything students can do
-- Remove tags
-- Change an image's target, exposure or sharpness
-- Delete images
-- Pick a different capture interval (30 seconds at the fastest)
-- Cancel capture sessions
-- Make someone an admin or a normal user, and delete accounts
+- Everything Students can do
+- Approve or delete pending uploads, including bulk actions from the Gallery
+- Delete published images
+- Pick a different capture interval (30 seconds at the fastest) and schedule or cancel capture sessions
+- Make someone a Student or Admin, restore User access, or delete accounts
+- Check the PostgreSQL database size
+- Upload ZIP archives or individual JPG/JPEG images that are published immediately; previews are generated automatically, and low-resolution images trigger a warning
 
 The Pi:
 - Gets its jobs and uploads pictures using PI_API_KEY, not Google sign-in
 
+Archive downloads omit deleted images. Student downloads also omit images awaiting
+review. Uploads with the same filename but different contents are retained under
+distinct names; retrying the same file does not create another copy.
+
+Student/admin uploads accept at most 100 images and a 2.5 GB request per upload.
+ZIPs may contain at most 2.5 GB of expanded JPEG data. Each image may be at most
+256 MiB and 100 megapixels. The Pi's existing upload limits are unchanged.
+
+Login is limited to 10 attempts per minute per IP, contributor uploads to 5 per
+hour per signed-in user, and other writes to 60 per minute per signed-in user
+(or IP if anonymous). The upload limit counts unsuccessful attempts too. Pi
+requests are exempt. These limits do not protect public reads or replace network
+DDoS protection; Redis is required for limits shared across workers.
+
 On the Admin page:
 - You can't change your own role, or a permanent admin's.
-- To delete an admin, change them to a normal user first.
+- To delete an admin, change them to User or Student first.
 - A deleted person can sign in again later as a normal user.
 
 
@@ -107,10 +136,11 @@ Frontend:
 A user looks like:
     { id, email, name, picture_url, role, permanent_admin,
       created_at, last_login_at }
-role is "user" or "admin".
+role is "user", "student", or "admin".
 
 Backend: put one of these above a route.
     @login_required    anyone signed in
+    @contributor_required students and admins
     @admin_required    admins only
     @pi_required       only the Pi
 

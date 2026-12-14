@@ -33,7 +33,7 @@ A Raspberry Pi at the observatory takes pictures on a schedule that faculty set 
 
 ### 1. Install packages and create the database
 
-Install git, Python 3.11, PostgreSQL 17, nginx and Node.js LTS, and create an `observatory` service account. Then:
+Install git, Python 3.11, PostgreSQL 17, Redis, nginx and Node.js LTS, and create an `observatory` service account. Keep Redis accessible only locally and start its service. Then:
 
 ```bash
 sudo -u postgres psql -c "CREATE USER observatory WITH PASSWORD '<db password>';"
@@ -69,7 +69,8 @@ Save as `/etc/systemd/system/observatory-api.service`, then run `systemctl enabl
 ```ini
 [Unit]
 Description=Observatory image pipeline API
-After=network.target postgresql.service
+Requires=redis-server.service
+After=network.target postgresql.service redis-server.service
  
 [Service]
 User=observatory
@@ -116,14 +117,31 @@ server {
     location /api/ {
         proxy_pass http://127.0.0.1:5000;
         proxy_set_header Host $host;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         client_max_body_size 5G;
+        proxy_read_timeout 900s;
+    }
+
+    location = /api/sessions/jobs/admin-upload {
+        proxy_pass http://127.0.0.1:5000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        client_max_body_size 2500m;
         proxy_read_timeout 900s;
     }
 }
 
 ```
+
+The app applies the exact 2.5 GB request limit, including multipart overhead,
+to student/admin uploads. The slightly higher nginx limit lets the app report
+the error; Pi uploads keep the existing 5G nginx allowance. `TRUST_PROXY=1` is safe only when
+clients cannot access Flask directly and nginx replaces, rather than appends to,
+the forwarded IP header as shown. If another proxy precedes nginx, configure and
+secure its real-IP handling separately. The rate limits do not cover public reads
+or provide network-level DDoS protection; use appropriate upstream protection.
 
 ### 6. Set up the Pi
 
@@ -167,6 +185,8 @@ Generate fresh secrets rather than reusing the team's development values. The Go
 | `GOOGLE_CLIENT_SECRET` | From the Google sign-in client |
 | `OAUTH_REDIRECT_URI` | `https://<hostname>/api/auth/callback` |
 | `SESSION_COOKIE_SECURE` | `1` |
+| `RATELIMIT_STORAGE_URI` | `redis://127.0.0.1:6379/0` (shared across all Flask workers) |
+| `TRUST_PROXY` | `1` only with the trusted nginx setup above |
 | `ADMIN_EMAILS` | Faculty emails, comma-separated (for example Dr. Nine). These accounts are always admins. |
 | `ALLOWED_EMAIL_DOMAINS` | Optional, e.g. `uww.edu` to only allow campus accounts |
 
@@ -176,7 +196,7 @@ In the Google Cloud Console, add `https://<hostname>/api/auth/callback` as a red
 
 * The camera step is still a placeholder. No camera could be set up at the observatory this semester, so `PI_Client/client.py` saves blank test frames at the line marked `# --- CAMERA CAPTURE GOES HERE ---`. Everything else on the Pi works.
 * Back up the database and the picture folder together. Each picture's database row points to a file in `backend/data/`. Don't delete files there by hand.
-* Admins: accounts in `ADMIN_EMAILS` are permanent admins. They can make other people admins on the Admin page. Everyone else signs in as a student.
+* Admins: accounts in `ADMIN_EMAILS` are permanent admins. They can promote other people on the Admin page. Other new accounts start as users.
 * If the server is down, the Pi keeps its pictures and retries about once an hour, so nothing is lost.
 
 ## Contacts

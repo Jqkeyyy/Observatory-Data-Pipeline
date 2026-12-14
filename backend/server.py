@@ -8,17 +8,38 @@ The routes live in:
     auth.py              Google sign-in and user management
 """
 
-from flask import Flask, jsonify
+import os
+
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 from sqlalchemy import text
 from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 
-from auth import init_auth
+from auth import bp as auth_bp, init_auth
 from db.session import SessionLocal
+from rate_limit import limiter
 from routes.images import images_bp
-from routes.sessions import sessions_bp
+from routes.sessions import MAX_UPLOAD_BYTES, sessions_bp
 
 app = Flask(__name__)
+if os.environ.get("TRUST_PROXY") == "1":
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)
+app.config["RATELIMIT_STORAGE_URI"] = os.environ.get("RATELIMIT_STORAGE_URI", "memory://")
+limiter.init_app(app)
+if app.config["RATELIMIT_STORAGE_URI"] == "memory://":
+    app.logger.warning("Rate limits use per-process memory; configure Redis for multi-worker deployments")
+
+write_limit = limiter.shared_limit(
+    "60 per minute",
+    scope="writes",
+    methods=["POST", "PUT", "PATCH", "DELETE"],
+    exempt_when=lambda: request.endpoint in {"sessions.upload_observing_session", "sessions.acknowledge_job"},
+    override_defaults=False,
+)
+for blueprint in (auth_bp, images_bp, sessions_bp):
+    write_limit(blueprint)
+
 # The Pi uploads one preview file per picture, and Flask refuses more than 1,000 files in one request by default.
 # 12 hours at one picture every 30 seconds is 1,440 pictures, so leave plenty of room.
 app.config["MAX_FORM_PARTS"] = 10_000
@@ -26,6 +47,13 @@ CORS(app, origins=["http://localhost:5173"], expose_headers=["X-Total-Count"])  
 init_auth(app)  # Google sign-in + /api/auth/* and /api/users routes
 app.register_blueprint(images_bp)
 app.register_blueprint(sessions_bp)
+
+
+@app.before_request
+def limit_contributor_upload():
+    if request.endpoint == "sessions.upload_admin_images":
+        request.max_content_length = MAX_UPLOAD_BYTES
+        request.max_form_parts = 105
 
 
 @app.get("/api/health")

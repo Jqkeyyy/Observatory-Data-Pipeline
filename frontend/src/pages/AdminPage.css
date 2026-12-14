@@ -1,3 +1,14 @@
+#admin {
+  --bg: #080b11;
+  --code-bg: rgba(255, 255, 255, 0.06);
+  --border: rgba(255, 255, 255, 0.14);
+  --text: rgba(231, 235, 242, 0.76);
+  --text-h: #f7f8fb;
+  background: #080b11;
+  color: #e7ebf2;
+  text-align: left;
+}
+
 .admin-content {
   --line: rgba(255, 255, 255, 0.14);
   max-width: 1320px;
@@ -8,15 +19,23 @@
 
 .admin-title {
   font-size: 2rem;
-  margin: 32px 0 0;
+}
+
+.student-sessions-content {
+  max-width: 1100px;
+}
+
+.student-upload-panel {
+  margin: 20px 0 0;
 }
 
 .admin-section {
   min-width: 0;
   padding: 20px;
   border: 1px solid var(--line);
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.03);
+  border-radius: 18px;
+  background: rgba(17, 23, 33, 0.88);
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.2);
   overflow-x: auto;
 
   h2 {
@@ -29,32 +48,64 @@
 .admin-columns {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
-  gap: 24px;
+  gap: 80px;
   align-items: start;
   margin-top: 24px;
 }
 
+.admin-columns > .admin-section {
+  display: flex;
+  flex-direction: column;
+}
+
 .admin-stack {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: 24px;
   min-width: 0;
 }
 
-.sessions {
+.storage-upload-controls {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
+  align-items: stretch;
   gap: 12px;
+  min-width: 0;
+}
 
-  h2 {
-    margin: 0;
-    padding: 0;
-    border: none;
+.database-storage,
+.pending-review-count {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: rgba(17, 23, 33, 0.88);
+  text-align: center;
+}
+
+.database-storage-reading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+
+  span {
+    color: var(--text);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
   }
 
-  .success-msg {
-    flex-basis: 100%;
+  strong {
+    color: var(--text-h);
+    font-size: 1.35rem;
+    line-height: 1;
   }
 }
 
@@ -63,19 +114,62 @@
     grid-template-columns: 1fr;
   }
 }
-.queue h2 {
-  border-bottom: none;
-  margin-bottom: 4px;
-  padding-bottom: 0;
+
+@media (max-width: 600px) {
+  .storage-upload-controls {
+    flex-direction: column;
+  }
+
+  .database-storage,
+  .pending-review-count,
+  .archive-upload {
+    flex: 1;
+  }
+}
+
+.pending-review-error {
+  margin: 8px 0 0;
+  color: #e74c3c;
+  font-size: 12px;
+}
+.queue-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.queue-heading button:first-child {
+  white-space: nowrap;
 }
 
 .queue-tabs {
   display: flex;
+  justify-content: center;
   border-bottom: 1px solid var(--line);
 }
 
+.queue-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: auto;
+  padding-top: 12px;
+  font-size: 14px;
+
+  > div {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+}
+
 #admin .queue-tabs button {
-  flex: 1;
+  flex: 1 1 0;
   background: none;
   border: none;
   border-bottom: 3px solid transparent;
@@ -88,8 +182,16 @@
   }
 }
 
-.queue-list {
-  min-height: 240px;
+.queue-list,
+.users-list {
+  flex: 1;
+  min-height: 480px;
+}
+
+.queue {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
 }
 
 #admin input,
@@ -179,6 +281,12 @@
   text-align: right;
 }
 
+.queue .users th:last-child,
+.queue .users td.row-actions {
+  width: 1%;
+  white-space: nowrap;
+}
+
 .admin-note {
   margin: 8px 0 16px;
 }
@@ -223,6 +331,7 @@
 .status-badge.pending { background: rgba(52, 152, 219, 0.15); color: #3498db; }
 .status-badge.completed { background: rgba(46, 204, 113, 0.15); color: #2ecc71; }
 .status-badge.error { background: rgba(231, 76, 60, 0.15); color: #e74c3c; }
+.status-badge.available { background: rgba(46, 204, 113, 0.15); color: #2ecc71; }
 
 .success-msg {
   color: #2ecc71;

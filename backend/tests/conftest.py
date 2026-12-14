@@ -32,6 +32,7 @@ def night_of_images():
                 session_id=observing_session.id,
                 file_path=f"images/pytest_{uuid4().hex}.jpg",
                 captured_at=start + timedelta(minutes=i),
+                title="Andromeda Galaxy" if i == 0 else None,
                 tags=["moon"] if i == 0 else [],
             ))
         db.commit()

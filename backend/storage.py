@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 
 from PIL import Image as PILImage
 from PIL import UnidentifiedImageError
+from sqlalchemy import text
 
 # NASA originals can exceed Pillow's default pixel-count guard. These files are
 # trusted, downloaded locally, and validated before being stored in the archive.
@@ -32,6 +33,11 @@ THUMB_SIZE = (960, 540)
 def session_zip(session_id):
     """The zip holding every full-size picture from one ObservingSession."""
     return SESSIONS_DIR / f"session_{session_id}.zip"
+
+
+def lock_session_archive(db, session_id, *, shared):
+    function = "pg_advisory_xact_lock_shared" if shared else "pg_advisory_xact_lock"
+    db.execute(text(f"SELECT {function}(hashtext('session_archive'), :session_id)").bindparams(session_id=session_id))
 
 
 def night_of(captured):
