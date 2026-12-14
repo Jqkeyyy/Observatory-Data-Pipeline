@@ -97,9 +97,11 @@ function ScrollableTagList({
   maxHeight = 260,
   customTag,
   onCustomTagChange,
+  lockedTags = [],
 }) {
   const [filterText, setFilterText] = useState('')
   const selectedSet = new Set(selectedTags.map(normalizeTag).filter(Boolean))
+  const lockedSet = new Set(lockedTags.map(normalizeTag).filter(Boolean))
   const query = filterText.trim().toLowerCase()
 
   const visibleOptions = options.filter((opt) => {
@@ -127,7 +129,7 @@ function ScrollableTagList({
             type="button"
             className="link-button"
             disabled={disabled}
-            onClick={() => onChange([])}
+            onClick={() => onChange(selectedTags.filter((tag) => lockedSet.has(normalizeTag(tag))))}
           >
             Clear
           </button>
@@ -163,7 +165,7 @@ function ScrollableTagList({
                 <input
                   type="checkbox"
                   checked={checked}
-                  disabled={disabled}
+                  disabled={disabled || lockedSet.has(norm)}
                   onChange={() => toggleTag(norm)}
                 />
                 <span>{formatTagLabel(norm, labelMap)}</span>
@@ -191,7 +193,7 @@ function ScrollableTagList({
 
 // The parent gives this a key made of the image id, title, and tags,
 // so the form starts fresh whenever another image opens or changes are saved.
-function TagAdder({ image, availableTags, labelMap, onUpdated, canEditTags }) {
+function TagAdder({ image, availableTags, labelMap, onUpdated, canEditTags, canRemoveTags }) {
   const currentTitle = image.title || image.name || ''
   const [title, setTitle] = useState(currentTitle)
   const [selectedTags, setSelectedTags] = useState(() =>
@@ -288,6 +290,7 @@ function TagAdder({ image, availableTags, labelMap, onUpdated, canEditTags }) {
           disabled={saving}
           maxHeight={160}
           customTag={customTag}
+          lockedTags={canRemoveTags ? [] : existingNormalized}
           onCustomTagChange={(value) => {
             setCustomTag(value)
             setError('')
@@ -991,6 +994,7 @@ function Search() {
                       key={`${big.id}:${big.title ?? ''}:${(big.tags ?? []).join(',')}`}
                       image={big}
                       canEditTags={isContributor}
+                      canRemoveTags={isAdmin}
                       availableTags={tags}
                       labelMap={labelMap}
                       onUpdated={(updatedImage) => handleImageUpdated(big.id, updatedImage)}
@@ -1049,7 +1053,7 @@ function Search() {
                     big.tags.map((t) => (
                       <span key={t} className="tag-chip">
                         <span>{t}</span>
-                        {isContributor && (
+                        {isAdmin && (
                           <button
                             type="button"
                             className="tag-remove"

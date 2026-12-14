@@ -75,6 +75,7 @@ Students (approved contributors):
 - Upload ZIP archives containing JPG/JPEG images or individual JPG/JPEG images
 - See session schedules and download past session archives; pending-review images are excluded from their downloads
 - Student uploads are tagged `pending-review` and hidden from public browsing until an admin approves them
+- ZIP uploads use JPEG EXIF capture dates when available, otherwise the ZIP entry date
 - Cannot delete images, manage users, or create/cancel capture sessions
 
 Admins (professors):
@@ -88,6 +89,10 @@ Admins (professors):
 
 The Pi:
 - Gets its jobs and uploads pictures using PI_API_KEY, not Google sign-in
+
+Archive downloads omit deleted images. Student downloads also omit images awaiting
+review. Uploads with the same filename but different contents are retained under
+distinct names; retrying the same file does not create another copy.
 
 Student/admin uploads accept at most 100 images and a 2.5 GB request per upload.
 ZIPs may contain at most 2.5 GB of expanded JPEG data. Each image may be at most

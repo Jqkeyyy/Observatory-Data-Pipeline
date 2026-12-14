@@ -23,7 +23,7 @@ from sqlalchemy.orm import joinedload
 from auth import admin_required, contributor_required, is_admin
 from db.models import Image, ObservingSession, PENDING_REVIEW_TAG, Target
 from db.session import SessionLocal
-from storage import THUMBNAILS_DIR, session_zip
+from storage import THUMBNAILS_DIR, lock_session_archive, session_zip
 
 images_bp = Blueprint("images", __name__)
 
@@ -181,14 +181,15 @@ def get_image_original(image_id):
     """The full-size picture, pulled out of its night's zip only when someone opens it."""
     with SessionLocal() as db:
         img = visible_image(db, image_id)
+        lock_session_archive(db, img.session_id, shared=True)
         zip_path = session_zip(img.session_id)
         name = Path(img.file_path).name
 
-    try:
-        with zipfile.ZipFile(zip_path) as zf:
-            data = zf.read(name)
-    except (FileNotFoundError, KeyError):  # no zip for that night, or the picture isn't in it
-        abort(404)
+        try:
+            with zipfile.ZipFile(zip_path) as zf:
+                data = zf.read(name)
+        except (FileNotFoundError, KeyError):  # no zip for that night, or the picture isn't in it
+            abort(404)
 
     return send_file(
         io.BytesIO(data),

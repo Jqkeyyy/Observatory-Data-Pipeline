@@ -1,7 +1,9 @@
 
 import io
 import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
+from threading import Event
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -948,6 +950,205 @@ def test_admin_image_upload_uses_exif_capture_time(client, users, upload_storage
     assert response.status_code == 201, response.get_json()
     assert response.get_json()["images_added"] == 1
     assert response.get_json()["sessions"][0]["night_of"] == storage.night_of(capture_time).isoformat()
+
+
+def test_contributor_zip_uses_exif_and_falls_back_to_zip_date():
+    image = io.BytesIO()
+    exif = PILImage.Exif()
+    exif[36867] = "2023:01:02 22:30:00"
+    exif[36881] = "+05:30"
+    PILImage.new("RGB", (16, 9)).save(image, "JPEG", exif=exif)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(zipfile.ZipInfo("exif.jpg", (2020, 1, 2, 12, 0, 0)), image.getvalue())
+        zf.writestr(zipfile.ZipInfo("no-exif.jpg", (2020, 1, 2, 12, 0, 0)), small_jpeg())
+        zf.writestr("frame_1700000000_001.jpg", image.getvalue())
+    archive.seek(0)
+    with zipfile.ZipFile(archive) as zf:
+        pictures = {name: captured for name, captured, _ in sessions.pictures_from_archive(
+            zf, sessions.JPEG_EXTENSIONS, use_exif=True
+        )}
+        pi_pictures = {name: captured for name, captured, _ in sessions.pictures_from_archive(zf)}
+    assert pictures["exif.jpg"] == datetime.fromisoformat("2023-01-02T22:30:00+05:30")
+    assert pictures["no-exif.jpg"] == datetime(2020, 1, 2, 12, tzinfo=storage.TZ)
+    assert pi_pictures["frame_1700000000_001.jpg"] == datetime.fromtimestamp(1700000000, timezone.utc)
+
+
+def test_contributor_zip_upload_files_image_under_exif_night(client, users, upload_storage, capture_time):
+    sign_in(client, users["student"])
+    image = io.BytesIO()
+    exif = PILImage.Exif()
+    exif[36867] = capture_time.astimezone(storage.TZ).strftime("%Y:%m:%d %H:%M:%S")
+    PILImage.new("RGB", (16, 9)).save(image, "JPEG", exif=exif)
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(zipfile.ZipInfo("exif.jpg", (2020, 1, 2, 12, 0, 0)), image.getvalue())
+    archive.seek(0)
+
+    response = client.post(f"{URL}/admin-upload", data={"archive": (archive, "images.zip")})
+    assert response.status_code == 201, response.get_json()
+    assert response.get_json()["sessions"][0]["night_of"] == storage.night_of(capture_time).isoformat()
+
+
+def test_different_images_with_same_name_are_preserved_and_retries_deduplicated(
+    client, users, upload_storage, capture_time
+):
+    sign_in(client, users["student"])
+
+    def upload(color):
+        image = io.BytesIO()
+        PILImage.new("RGB", (32, 18), color).save(image, "JPEG")
+        response = client.post(f"{URL}/admin-upload", data={
+            "images": (io.BytesIO(image.getvalue()), "same.jpg"),
+            "fallback_captured_at": capture_time.isoformat(),
+        })
+        assert response.status_code == 201, response.get_json()
+        return response.get_json(), image.getvalue()
+
+    first, red = upload("red")
+    second, blue = upload("blue")
+    retry, _ = upload("blue")
+    assert [first["images_added"], second["images_added"], retry["images_added"]] == [1, 1, 0]
+
+    def upload_batch():
+        return client.post(f"{URL}/admin-upload", data={
+            "images": [(io.BytesIO(red), "batch.jpg"), (io.BytesIO(blue), "batch.jpg")],
+            "fallback_captured_at": capture_time.isoformat(),
+        })
+
+    batch = upload_batch()
+    batch_retry = upload_batch()
+    assert batch.status_code == batch_retry.status_code == 201
+    assert [batch.get_json()["images_added"], batch_retry.get_json()["images_added"]] == [2, 0]
+    archive_path = storage.session_zip(first["sessions"][0]["session_id"])
+    with zipfile.ZipFile(archive_path) as archive:
+        assert archive.read("same.jpg") == red
+        assert archive.read("same-2.jpg") == blue
+        assert archive.read("batch.jpg") == red
+        assert archive.read("batch-2.jpg") == blue
+        assert len(archive.namelist()) == 4
+
+
+def test_archive_download_filters_deleted_and_pending_and_closes_snapshot(
+    client, users, upload_storage, capture_time, monkeypatch
+):
+    archive = io.BytesIO()
+    names = [f"frame_{int(capture_time.timestamp())}_{i:03}.jpg" for i in range(3)]
+    with zipfile.ZipFile(archive, "w") as zf:
+        for name in names:
+            zf.writestr(name, small_jpeg())
+    archive.seek(0)
+    upload = client.post(
+        f"{URL}/upload",
+        data={"job_id": "1", "archive": (archive, "images.zip")},
+        headers=PI,
+    )
+    assert upload.status_code == 201
+    session_id = upload.get_json()["session_id"]
+    with SessionLocal() as db:
+        stored = {image.file_path.rsplit("/", 1)[-1]: image for image in
+                  db.query(Image).filter_by(session_id=session_id).all()}
+        stored[names[1]].tags = [PENDING_REVIEW_TAG]
+        remaining_ids = [stored[names[0]].id, stored[names[1]].id]
+        deleted_id = stored[names[2]].id
+        db.commit()
+    monkeypatch.setattr(images, "THUMBNAILS_DIR", upload_storage[1])
+    sign_in(client, users["admin"])
+    assert client.delete(f"/api/images/{deleted_id}").status_code == 204
+
+    temporary_file = sessions.tempfile.TemporaryFile
+    snapshots = []
+
+    def tracked_snapshot(*args, **kwargs):
+        file = temporary_file(*args, **kwargs)
+        snapshots.append(file)
+        return file
+
+    monkeypatch.setattr(sessions.tempfile, "TemporaryFile", tracked_snapshot)
+    for role, expected in (("admin", {names[0], names[1]}), ("student", {names[0]})):
+        sign_in(client, users[role])
+        response = client.get(f"{URL}/archives/{session_id}/download")
+        assert response.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(response.data)) as downloaded:
+            assert set(downloaded.namelist()) == expected
+        response.close()
+        assert snapshots[-1].closed
+
+    sign_in(client, users["admin"])
+    assert client.delete("/api/images/bulk", json={"image_ids": remaining_ids}).status_code == 200
+    assert all(item["id"] != session_id for item in client.get(f"{URL}/archives").get_json())
+    assert client.get(f"{URL}/archives/{session_id}/download").status_code == 404
+    assert snapshots[-1].closed
+
+
+def test_archive_and_original_reads_wait_for_upload(
+    client, users, upload_storage, capture_time, monkeypatch
+):
+    upload = client.post(
+        f"{URL}/upload",
+        data={"job_id": "1", "archive": (make_archive(capture_time), "images.zip")},
+        headers=PI,
+    )
+    assert upload.status_code == 201
+    session_id = upload.get_json()["session_id"]
+    with SessionLocal() as db:
+        image_id = db.query(Image).filter_by(session_id=session_id).one().id
+
+    writing = Event()
+    release = Event()
+    archive_reading = Event()
+    image_reading = Event()
+    lock_archive = sessions.lock_session_archive
+
+    def archive_lock(db, session_id, *, shared):
+        if shared:
+            archive_reading.set()
+        return lock_archive(db, session_id, shared=shared)
+
+    def image_lock(db, session_id, *, shared):
+        image_reading.set()
+        return lock_archive(db, session_id, shared=shared)
+
+    monkeypatch.setattr(sessions, "lock_session_archive", archive_lock)
+    monkeypatch.setattr(images, "lock_session_archive", image_lock)
+
+    def picture_data():
+        writing.set()
+        assert release.wait(10)
+        return small_jpeg()
+
+    def download(path):
+        with client.application.test_client() as other_client:
+            sign_in(other_client, users["admin"])
+            response = other_client.get(path)
+            data = response.data
+            response.close()
+            return response.status_code, data
+
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        writer = executor.submit(
+            sessions.store_night_pictures,
+            [("new.jpg", capture_time, picture_data)],
+            source_name="admin-upload",
+        )
+        try:
+            assert writing.wait(5)
+            archive_reader = executor.submit(download, f"{URL}/archives/{session_id}/download")
+            image_reader = executor.submit(download, f"/api/images/{image_id}/original")
+            assert archive_reading.wait(5)
+            assert image_reading.wait(5)
+            with pytest.raises(TimeoutError):
+                archive_reader.result(timeout=0.2)
+            with pytest.raises(TimeoutError):
+                image_reader.result(timeout=0.2)
+        finally:
+            release.set()
+        assert writer.result(timeout=10)["images_added"] == 1
+        status, archive_data = archive_reader.result(timeout=10)
+        assert status == 200
+        with zipfile.ZipFile(io.BytesIO(archive_data)) as downloaded:
+            assert "new.jpg" in downloaded.namelist()
+        assert image_reader.result(timeout=10)[0] == 200
 
 
 def test_admin_can_download_session_archive(client, job, upload_storage, capture_time):
